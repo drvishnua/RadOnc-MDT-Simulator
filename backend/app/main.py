@@ -186,8 +186,13 @@ async def create_patient_simulation(
         raise HTTPException(status_code=404, detail="Patient or saved case version not found.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    controller = get_simulation_controller()
+    controller.configure_run(
+        record["run_id"],
+        batch_concurrency=request.batch_concurrency,
+        pause_between_rounds=request.pause_between_rounds,
+    )
     if request.full_simulation:
-        controller = get_simulation_controller()
         background_tasks.add_task(controller.run_full_simulation, record["run_id"])
     elif request.selected_agent_ids:
         background_tasks.add_task(run_independent_assessments, record["run_id"], request.selected_agent_ids)
@@ -578,6 +583,25 @@ async def stop_individual_agent(
     controller.stop_agent(run_id, round_number, agent_id)
     return {
         "status": "stopped",
+        "run_id": run_id,
+        "round_number": round_number,
+        "agent_id": agent_id,
+    }
+
+
+@app.post("/api/runs/{run_id}/rounds/{round_number}/agents/{agent_id}/prioritize")
+async def prioritize_individual_agent(
+    run_id: str,
+    round_number: int,
+    agent_id: str,
+) -> dict[str, object]:
+    """Move a queued agent to the front of the active round batch queue."""
+    _validate_round_number(round_number)
+    _require_run_exists(run_id)
+    controller = get_simulation_controller()
+    controller.prioritize_agent(run_id, round_number, agent_id)
+    return {
+        "status": "prioritized",
         "run_id": run_id,
         "round_number": round_number,
         "agent_id": agent_id,

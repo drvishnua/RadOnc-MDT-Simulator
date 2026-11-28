@@ -10,6 +10,20 @@ from app.schemas import StrictModel
 
 
 Position = Literal["supports", "opposes", "conditional", "insufficient_information"]
+StanceStatus = Literal["initial", "refined", "concur", "dissent"]
+
+
+class ResolvedRedFlag(StrictModel):
+    agent_id: str = Field(min_length=2, max_length=32)
+    issue: str = Field(min_length=2, max_length=500)
+    resolution: str = Field(min_length=2, max_length=700)
+
+
+class ChairSummaryCards(StrictModel):
+    radiation_plan: str = Field(default="", max_length=600)
+    systemic_therapy: str = Field(default="", max_length=600)
+    surgical_plan: str = Field(default="", max_length=600)
+    consensus_percent: int = Field(default=0, ge=0, le=100)
 
 
 class RoundTextRepairItem(StrictModel):
@@ -35,6 +49,12 @@ class RoundContributionDraft(StrictModel):
     remaining_unknowns: list[str] = Field(default_factory=list, max_length=8)
     risk_flags: list[str] = Field(default_factory=list, max_length=8)
     confidence: float = Field(ge=0.0, le=1.0)
+    spoken_statement: str = Field(default="", max_length=4200)
+    simplified_conclusion: str = Field(default="", max_length=900)
+    citations: list[str] = Field(default_factory=list, max_length=15)
+    red_flag: bool = False
+    red_flag_reason: str | None = Field(default=None, max_length=500)
+    stance_status: StanceStatus = "refined"
 
 
 class Round2SourceOpinionResponseDraft(StrictModel):
@@ -241,8 +261,24 @@ class RoundContribution(StrictModel):
     source_peer_ids: list[str] = Field(default_factory=list, max_length=15)
     # Generated round-qualified references are audited against the actual prompt inputs.
     source_reference_integrity_flags: list[str] = Field(default_factory=list, max_length=20)
+    spoken_statement: str = Field(default="", max_length=4200)
+    simplified_conclusion: str = Field(default="", max_length=900)
+    citations: list[str] = Field(default_factory=list, max_length=15)
+    red_flag: bool = False
+    red_flag_reason: str | None = Field(default=None, max_length=500)
+    stance_status: StanceStatus = "refined"
     safety_boundary: Literal["educational_simulation_only"] = "educational_simulation_only"
     not_a_treatment_instruction: Literal[True] = True
+
+    @model_validator(mode="after")
+    def _sync_4stage_fields(self) -> "RoundContribution":
+        if not self.spoken_statement.strip():
+            self.spoken_statement = (self.response_to_other_perspectives or self.provisional_conclusion).strip()[:4200]
+        if not self.simplified_conclusion.strip():
+            self.simplified_conclusion = self.provisional_conclusion.strip()[:900]
+        if self.red_flag and not (self.red_flag_reason and self.red_flag_reason.strip()) and self.risk_flags:
+            self.red_flag_reason = self.risk_flags[0][:500]
+        return self
 
 
 class FinalReportDraft(StrictModel):
@@ -261,10 +297,15 @@ class FinalReportDraft(StrictModel):
     evidence_limitations: list[str] = Field(default_factory=list, max_length=15)
     chair_reflection: str = Field(min_length=30, max_length=1800)
     primary_recommendation: str = Field(default="", max_length=2500)
+    clinical_rationale: str = Field(default="", max_length=4000)
     clinical_rationale_synthesis: str = Field(default="", max_length=4000)
     specialty_weighting: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    dissenting_views: list[str] = Field(default_factory=list, max_length=20)
     dissenting_alternative_views: list[str] = Field(default_factory=list, max_length=20)
+    resolved_red_flags: list[ResolvedRedFlag] = Field(default_factory=list, max_length=40)
+    follow_up_plan: list[str] = Field(default_factory=list, max_length=20)
     follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
+    summary_cards: ChairSummaryCards | None = None
 
 
 class FinalMDTReport(StrictModel):
@@ -288,10 +329,15 @@ class FinalMDTReport(StrictModel):
     evidence_limitations: list[str]
     chair_reflection: str
     primary_recommendation: str = Field(default="", max_length=2500)
+    clinical_rationale: str = Field(default="", max_length=4000)
     clinical_rationale_synthesis: str = Field(default="", max_length=4000)
     specialty_weighting: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    dissenting_views: list[str] = Field(default_factory=list, max_length=20)
     dissenting_alternative_views: list[str] = Field(default_factory=list, max_length=20)
+    resolved_red_flags: list[ResolvedRedFlag] = Field(default_factory=list, max_length=40)
+    follow_up_plan: list[str] = Field(default_factory=list, max_length=20)
     follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
+    summary_cards: ChairSummaryCards | None = None
     case_data_integrity_flags: list[str] = Field(default_factory=list, max_length=20)
     evidence_retrieval_connected: bool = True
     safety_boundary: Literal["educational_simulation_only"] = "educational_simulation_only"

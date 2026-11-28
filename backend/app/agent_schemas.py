@@ -28,6 +28,8 @@ SourceKind = Literal[
 ]
 
 
+StanceStatus = Literal["initial", "refined", "concur", "dissent"]
+
 class EvidenceSource(StrictModel):
     source_id: str = Field(min_length=2, max_length=80)
     title: str = Field(min_length=3, max_length=500)
@@ -107,6 +109,22 @@ class AgentDraft(StrictModel):
     uncertainty_notes: list[str] = Field(default_factory=list, max_length=15)
     disagreement_notes: list[str] = Field(default_factory=list, max_length=15)
     confidence: float = Field(ge=0.0, le=1.0)
+    spoken_statement: str = Field(default="", max_length=2500)
+    simplified_conclusion: str = Field(default="", max_length=900)
+    citations: list[str] = Field(default_factory=list, max_length=15)
+    red_flag: bool = False
+    red_flag_reason: str | None = Field(default=None, max_length=500)
+    stance_status: StanceStatus = "initial"
+
+    @model_validator(mode="after")
+    def _sync_4stage_fields(self) -> "AgentDraft":
+        if not self.spoken_statement.strip():
+            self.spoken_statement = (
+                self.preferred_educational_option or self.perspective_summary or self.provisional_conclusion
+            ).strip()[:2500]
+        if not self.simplified_conclusion.strip():
+            self.simplified_conclusion = self.provisional_conclusion.strip()[:900]
+        return self
 
 
 class AgentAssessment(StrictModel):
@@ -138,3 +156,18 @@ class AgentAssessment(StrictModel):
     confidence: float = Field(ge=0.0, le=1.0)
     safety_boundary: Literal["educational_simulation_only"] = "educational_simulation_only"
     not_a_treatment_instruction: Literal[True] = True
+
+    spoken_statement: str = Field(default="", max_length=2500)
+    simplified_conclusion: str = Field(default="", max_length=900)
+    citations: list[str] = Field(default_factory=list, max_length=15)
+    red_flag: bool = False
+    red_flag_reason: str | None = Field(default=None, max_length=500)
+    stance_status: StanceStatus = "initial"
+
+    @model_validator(mode="after")
+    def _sync_4stage_fields(self) -> "AgentAssessment":
+        if not self.spoken_statement.strip():
+            self.spoken_statement = (self.preferred_educational_option or self.perspective_summary or self.provisional_conclusion).strip()
+        if not self.simplified_conclusion.strip():
+            self.simplified_conclusion = self.provisional_conclusion.strip()[:900]
+        return self

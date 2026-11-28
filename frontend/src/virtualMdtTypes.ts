@@ -21,6 +21,13 @@ export interface TeamDefinition {
 
 export type AgentSeatStatus = 'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'paused';
 
+export interface SeatRedFlagMeta {
+  redFlag: boolean;
+  reason?: string | null;
+  citations?: string[];
+  stanceStatus?: 'initial' | 'refined' | 'concur' | 'dissent';
+}
+
 export interface VmdtAgentConfig {
   id: string;
   backendAgentId: string;
@@ -80,7 +87,8 @@ export interface ArchivedCase {
   systemicPlan: string;
   surgicalPlan: string;
   evidenceSummary: string;
-  specialtyWeighting: Array<{ team: string; weight: number; color: string }>;
+  specialtyWeighting: Array<{ team: string; weight: number; color: string; rationale?: string }>;
+  resolvedRedFlags?: Array<{ agent_id: string; issue: string; resolution: string }>;
   participatingAgents: Array<{ id: string; name: string; specialty: string; position: string; conclusion: string; status: AgentSeatStatus; roundOutputs?: Record<number, string> }>;
   caseSnapshot: Record<string, unknown>;
   runId?: string | null;
@@ -90,6 +98,8 @@ export interface VmdtSettings {
   rounds: 1 | 2 | 3 | 4;
   verbosity: 'concise' | 'standard' | 'detailed';
   pauseBetweenRounds: boolean;
+  batchConcurrency?: 1 | 2 | 4 | 6;
+  autoTransitionToDecision?: boolean;
   consensusThreshold: number;
   institutionName: string;
   institutionTier: string;
@@ -141,7 +151,9 @@ export const RESOURCE_CATALOG: string[] = [
 export const DEFAULT_SETTINGS: VmdtSettings = {
   rounds: 4,
   verbosity: 'standard',
-  pauseBetweenRounds: true,
+  pauseBetweenRounds: false,
+  batchConcurrency: 4,
+  autoTransitionToDecision: false,
   consensusThreshold: 80,
   institutionName: 'Metropolitan Cancer Center',
   institutionTier: 'Tertiary Comprehensive Cancer Center',

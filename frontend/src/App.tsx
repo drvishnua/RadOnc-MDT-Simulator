@@ -45,6 +45,7 @@ import {
   type AgentSeatStatus,
   type ArchivedCase,
   type AuditFinding,
+  type SeatRedFlagMeta,
   type TeamId,
   type UserProfile,
   type VmdtAgentConfig,
@@ -140,6 +141,7 @@ export function App() {
   const [roundSeatStatuses, setRoundSeatStatuses] = useState<Record<number, Record<string, AgentSeatStatus>>>({});
   const [roundSeatConclusions, setRoundSeatConclusions] = useState<Record<number, Record<string, string>>>({});
   const [roundSeatArguments, setRoundSeatArguments] = useState<Record<number, Record<string, string>>>({});
+  const [roundSeatRedFlags, setRoundSeatRedFlags] = useState<Record<number, Record<string, SeatRedFlagMeta>>>({});
   const [activeSpeakerId, setActiveSpeakerId] = useState<string | null>(null);
   const [selectedSimAgentId, setSelectedSimAgentId] = useState<string | null>(null);
   const [isTranscriptReadOnly, setIsTranscriptReadOnly] = useState(false);
@@ -354,13 +356,16 @@ export function App() {
       const payload = buildCasePayload();
       const activeList = agents.filter((a) => a.active);
       const completedCount = Object.values(statusesMap).filter((s) => s === "completed").length;
+      const cardConsensus = backendReport?.summary_cards?.consensus_percent;
       const consensusPct =
-        status === "Completed"
-          ? backendReport?.consensus_status?.toLowerCase().includes("broad") ||
-            backendReport?.consensus_status?.toLowerCase().includes("strong")
-            ? 92
-            : 84
-          : Math.max(40, Math.round((completedCount / Math.max(1, activeList.length)) * 80));
+        typeof cardConsensus === "number" && cardConsensus > 0
+          ? Math.round(cardConsensus)
+          : status === "Completed"
+            ? backendReport?.consensus_status?.toLowerCase().includes("broad") ||
+              backendReport?.consensus_status?.toLowerCase().includes("strong")
+              ? 92
+              : 84
+            : Math.max(40, Math.round((completedCount / Math.max(1, activeList.length)) * 80));
 
       const stageStr =
         staging?.provisional_stage_label ||
@@ -374,6 +379,21 @@ export function App() {
         Math.floor(1000 + Math.random() * 8999),
       )}`;
       const nowStr = new Date().toISOString().slice(0, 16).replace("T", " ");
+
+      const rationaleStr =
+        backendReport?.clinical_rationale || backendReport?.clinical_rationale_synthesis || "";
+      const rationaleList = rationaleStr
+        ? rationaleStr
+            .split(/(?<=\.)\s+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 5)
+        : backendReport?.consensus_points?.length
+          ? backendReport.consensus_points
+          : backendReport?.recorded_agreements?.slice(0, 4) ?? [
+              `STG-00 Stage: ${stageStr}`,
+              `${completedCount} specialists recorded round outputs.`,
+            ];
 
       const newRecord: ArchivedCase = {
         id: runId ? `run-${runId}` : `case-${Date.now()}`,
@@ -397,36 +417,36 @@ export function App() {
           backendReport?.chair_conclusion ||
           backendReport?.overall_educational_synthesis ||
           "Simulation stopped before Chair synthesis completed.",
-        clinicalRationale:
-          backendReport?.clinical_rationale_synthesis?.length
-            ? backendReport.clinical_rationale_synthesis
-            : backendReport?.consensus_points?.length
-              ? backendReport.consensus_points
-              : backendReport?.recorded_agreements?.slice(0, 4) ?? [
-                  `STG-00 Stage: ${stageStr}`,
-                  `${completedCount} specialists recorded round outputs.`,
-                ],
+        clinicalRationale: rationaleList,
         followUpPlan:
-          backendReport?.follow_up_plan_next_steps?.length
-            ? backendReport.follow_up_plan_next_steps
-            : backendReport?.missing_information_before_real_world_review?.length
-              ? backendReport.missing_information_before_real_world_review
-              : backendReport?.major_uncertainties ?? [
-                  "Verify missing diagnostic biomarkers and imaging findings prior to clinical review.",
-                ],
+          backendReport?.follow_up_plan?.length
+            ? backendReport.follow_up_plan
+            : backendReport?.follow_up_plan_next_steps?.length
+              ? backendReport.follow_up_plan_next_steps
+              : backendReport?.missing_information_before_real_world_review?.length
+                ? backendReport.missing_information_before_real_world_review
+                : backendReport?.major_uncertainties ?? [
+                    "Verify missing diagnostic biomarkers and imaging findings prior to clinical review.",
+                  ],
         dissentingViews:
-          backendReport?.dissenting_alternative_views?.length
-            ? backendReport.dissenting_alternative_views
-            : backendReport?.minority_and_dissenting_views ?? [],
+          backendReport?.dissenting_views?.length
+            ? backendReport.dissenting_views
+            : backendReport?.dissenting_alternative_views?.length
+              ? backendReport.dissenting_alternative_views
+              : backendReport?.minority_and_dissenting_views ?? [],
+        resolvedRedFlags: backendReport?.resolved_red_flags ?? [],
         radiationPlan:
+          backendReport?.summary_cards?.radiation_plan ||
           conclusionsMap["RO-01"] ||
           conclusionsMap["RO-02"] ||
           "Review Radiation Oncology R1–R3 outputs in transcript.",
         systemicPlan:
+          backendReport?.summary_cards?.systemic_therapy ||
           conclusionsMap["MO-01"] ||
           conclusionsMap["MO-02"] ||
           "Review Medical Oncology R1–R3 outputs in transcript.",
         surgicalPlan:
+          backendReport?.summary_cards?.surgical_plan ||
           conclusionsMap["SO-01"] ||
           "Review Surgical Oncology R1–R3 outputs in transcript.",
         evidenceSummary:
@@ -438,9 +458,9 @@ export function App() {
                 const palette = ["#38BDF8", "#818CF8", "#34D399", "#F472B6", "#A78BFA", "#FBBF24"];
                 return {
                   team: item.team,
-                  weight: item.weight,
+                  weight: Math.round(item.weight_percent ?? item.weight ?? 0),
                   color: item.color || palette[idx % palette.length],
-                  ...(item.rationale ? { rationale: item.rationale } : {}),
+                  ...((item.driver || item.rationale) ? { rationale: item.driver || item.rationale } : {}),
                 };
               })
             : [
@@ -498,12 +518,23 @@ export function App() {
           const st1: Record<string, AgentSeatStatus> = {};
           const conc1: Record<string, string> = {};
           const arg1: Record<string, string> = {};
+          const rf1: Record<string, SeatRedFlagMeta> = {};
           for (const row of r1Body.results || []) {
             st1[row.agent_id] = row.status === "stopped" ? "paused" : row.status;
             if (row.assessment) {
-              conc1[row.agent_id] = row.assessment.provisional_conclusion;
+              conc1[row.agent_id] =
+                row.assessment.simplified_conclusion || row.assessment.provisional_conclusion;
               arg1[row.agent_id] =
+                row.assessment.spoken_statement ||
                 `${row.assessment.provisional_conclusion}\n\nPreferred option: ${row.assessment.preferred_educational_option}\n\n${row.assessment.perspective_summary}`.trim();
+              if (row.assessment.red_flag || row.assessment.stance_status || row.assessment.citations?.length) {
+                rf1[row.agent_id] = {
+                  redFlag: Boolean(row.assessment.red_flag),
+                  reason: row.assessment.red_flag_reason ?? null,
+                  citations: row.assessment.citations,
+                  stanceStatus: row.assessment.stance_status,
+                };
+              }
             } else if (row.error_message) {
               arg1[row.agent_id] = `Error: ${row.error_message}`;
             }
@@ -511,6 +542,7 @@ export function App() {
           setRoundSeatStatuses((prev) => ({ ...prev, 1: st1 }));
           setRoundSeatConclusions((prev) => ({ ...prev, 1: conc1 }));
           setRoundSeatArguments((prev) => ({ ...prev, 1: arg1 }));
+          setRoundSeatRedFlags((prev) => ({ ...prev, 1: rf1 }));
         }
 
         const roundStatusMap = (
@@ -549,6 +581,7 @@ export function App() {
               const stR: Record<string, AgentSeatStatus> = {};
               const concR: Record<string, string> = {};
               const argR: Record<string, string> = {};
+              const rfR: Record<string, SeatRedFlagMeta> = {};
               for (const row of rrBody.results || []) {
                 stR[row.agent_id] = row.status === "stopped" ? "paused" : row.status;
                 if (row.result) {
@@ -565,11 +598,26 @@ export function App() {
                     typeof resObj.overall_educational_synthesis === "string"
                       ? resObj.overall_educational_synthesis
                       : "";
-                  const concl = row.result.provisional_conclusion || chairPrimary || chairConclusion;
+                  const concl =
+                    row.result.simplified_conclusion ||
+                    row.result.provisional_conclusion ||
+                    chairPrimary ||
+                    chairConclusion;
                   const resp =
-                    row.result.response_to_other_perspectives || chairSynthesis || "";
+                    row.result.spoken_statement ||
+                    row.result.response_to_other_perspectives ||
+                    chairSynthesis ||
+                    "";
                   concR[row.agent_id] = concl;
-                  argR[row.agent_id] = `${concl}${resp ? `\n\n${resp}` : ""}`.trim();
+                  argR[row.agent_id] = resp || concl;
+                  if (row.result.red_flag || row.result.stance_status || row.result.citations?.length) {
+                    rfR[row.agent_id] = {
+                      redFlag: Boolean(row.result.red_flag),
+                      reason: row.result.red_flag_reason ?? null,
+                      citations: row.result.citations,
+                      stanceStatus: row.result.stance_status,
+                    };
+                  }
                 } else if (row.error_message) {
                   argR[row.agent_id] = `Error: ${row.error_message}`;
                 }
@@ -577,6 +625,7 @@ export function App() {
               setRoundSeatStatuses((prev) => ({ ...prev, [roundNum]: stR }));
               setRoundSeatConclusions((prev) => ({ ...prev, [roundNum]: concR }));
               setRoundSeatArguments((prev) => ({ ...prev, [roundNum]: argR }));
+              setRoundSeatRedFlags((prev) => ({ ...prev, [roundNum]: rfR }));
             }
 
             if (roundSum.status === "completed" || roundSum.status === "completed_with_errors") {
@@ -613,6 +662,9 @@ export function App() {
             runId,
             r1Summary.pre_mdt_staging ?? preMdtStaging,
           );
+          if (settings.autoTransitionToDecision) {
+            setCurrentPage("decision");
+          }
         }
       } catch {
         // Transient network hiccup; keep polling
@@ -635,6 +687,7 @@ export function App() {
     setRoundSeatStatuses({ 1: initStatuses });
     setRoundSeatConclusions({});
     setRoundSeatArguments({});
+    setRoundSeatRedFlags({});
     setCompletedRounds([]);
     lastAutoRoundRef.current = 1;
     setActiveRound(1);
@@ -689,6 +742,8 @@ export function App() {
         body: JSON.stringify({
           case_version_id: versionId,
           full_simulation: true,
+          batch_concurrency: settings.batchConcurrency ?? 4,
+          pause_between_rounds: settings.pauseBetweenRounds,
         }),
       });
       if (!runRes.ok) {
@@ -744,6 +799,7 @@ export function App() {
     setRoundSeatStatuses({});
     setRoundSeatConclusions({});
     setRoundSeatArguments({});
+    setRoundSeatRedFlags({});
     setActiveSpeakerId(null);
     setSelectedSimAgentId(null);
   };
@@ -755,6 +811,14 @@ export function App() {
       await fetch(`${API_BASE}/api/runs/${runId}/restart`, { method: "POST" }).catch(() => {});
     }
     await handleStartSimulation();
+  };
+
+  const handleRunFirst = async (agentId: string) => {
+    const runId = activeRunIdRef.current;
+    if (!runId) return;
+    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${activeRound}/agents/${agentId}/prioritize`, {
+      method: "POST",
+    }).catch(() => {});
   };
 
   const handleRetryAgent = async (agentId: string) => {
@@ -878,6 +942,24 @@ export function App() {
   const currentSeatConclusions =
     roundSeatConclusions[activeRound] ?? roundSeatConclusions[1] ?? {};
   const currentSeatArguments = roundSeatArguments[activeRound] ?? roundSeatArguments[1] ?? {};
+  const currentSeatRedFlags = roundSeatRedFlags[activeRound] ?? roundSeatRedFlags[1] ?? {};
+  const allRedFlags = useMemo(() => {
+    const list: Array<{ agentId: string; roundNumber: number; reason: string; stanceStatus?: string }> = [];
+    for (const rNum of [1, 2, 3, 4]) {
+      const map = roundSeatRedFlags[rNum] ?? {};
+      for (const [aid, meta] of Object.entries(map)) {
+        if (meta.redFlag) {
+          list.push({
+            agentId: aid,
+            roundNumber: rNum,
+            reason: meta.reason || "Safety or evidence concern raised.",
+            stanceStatus: meta.stanceStatus,
+          });
+        }
+      }
+    }
+    return list;
+  }, [roundSeatRedFlags]);
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-gradient-to-br from-[#F8FAFC] to-[#E2E8F0] text-[#0F172A] transition-colors duration-300 dark:from-[#070B14] dark:to-[#0D1526] dark:text-[#F8FAFC]">
@@ -961,6 +1043,8 @@ export function App() {
                 seatStatuses={currentSeatStatuses}
                 seatConclusions={currentSeatConclusions}
                 seatArguments={currentSeatArguments}
+                seatRedFlags={currentSeatRedFlags}
+                redFlags={allRedFlags}
                 activeSpeakerId={activeSpeakerId}
                 selectedAgentId={selectedSimAgentId}
                 isReadOnly={isTranscriptReadOnly}
@@ -970,7 +1054,7 @@ export function App() {
                 onPauseToggle={() => void handlePauseToggle()}
                 onRestart={() => void handleRestartSimulation()}
                 onStop={() => void handleStopSimulation()}
-                onRunFirst={(id) => void handleRetryAgent(id)}
+                onRunFirst={(id) => void handleRunFirst(id)}
                 onRetryAgent={(id) => void handleRetryAgent(id)}
                 onPauseAgent={(id) => void handlePauseAgent(id)}
                 onBackToAudit={() =>

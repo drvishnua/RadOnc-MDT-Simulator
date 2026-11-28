@@ -216,6 +216,61 @@ export const Page8Settings: React.FC<Page8SettingsProps> = ({
                 </button>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-3 dark:border-slate-800">
+                <div>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    Batch Concurrency
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Controlled parallel calls per batch (use 1 for single local GPU, 4–6 for parallel/API throughput).
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+                  {([1, 2, 4, 6] as const).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => updateWithFeedback({ batchConcurrency: c })}
+                      className={`rounded-lg px-3 py-1 font-semibold transition-all ${
+                        (settings.batchConcurrency ?? 4) === c
+                          ? "bg-white text-blue-600 shadow dark:bg-sky-500 dark:text-white"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {c}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-slate-200/70 pt-3 dark:border-slate-800">
+                <div>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    Auto-Open Final Decision after Stage 4
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Automatically transition from Page 4 to Page 5 once SG-07 completes Chair Synthesis.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(settings.autoTransitionToDecision)}
+                  onClick={() =>
+                    updateWithFeedback({ autoTransitionToDecision: !settings.autoTransitionToDecision })
+                  }
+                  className={`relative h-6 w-11 rounded-full transition-colors ${
+                    settings.autoTransitionToDecision ? "bg-blue-600 dark:bg-sky-500" : "bg-slate-300 dark:bg-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                      settings.autoTransitionToDecision ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/70 pt-3 dark:border-slate-800">
                 <span className="font-medium text-slate-700 dark:text-slate-300">
                   Consensus Threshold ({settings.consensusThreshold}%)

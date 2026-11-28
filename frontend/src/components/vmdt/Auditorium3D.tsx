@@ -18,6 +18,7 @@ import {
   DEFAULT_TEAMS,
   type AgentSeatStatus,
   type CameraPanMode,
+  type SeatRedFlagMeta,
   type TeamId,
   type VmdtAgentConfig,
 } from "../../virtualMdtTypes.js";
@@ -28,6 +29,7 @@ export interface Auditorium3DProps {
   cameraPanMode?: CameraPanMode;
   seatStatuses?: Record<string, AgentSeatStatus>;
   seatConclusions?: Record<string, string>;
+  seatRedFlags?: Record<string, SeatRedFlagMeta>;
   activeSpeakerId?: string | null;
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string | null) => void;
@@ -138,6 +140,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
   cameraPanMode = "auto",
   seatStatuses = {},
   seatConclusions = {},
+  seatRedFlags = {},
   activeSpeakerId = null,
   selectedAgentId = null,
   onSelectAgent,
@@ -944,19 +947,32 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
             <div className="mt-2 space-y-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-500 dark:text-slate-400">Live Status</span>
-                <span className="inline-flex items-center gap-1 font-semibold capitalize text-slate-800 dark:text-slate-100">
-                  {(activeSpeakerId === activeAgent.id ||
-                    seatStatuses[activeAgent.id] === "running") && (
-                    <Sparkles className="h-3 w-3 text-sky-400" />
+                <div className="flex items-center gap-1.5">
+                  {seatRedFlags[activeAgent.id]?.stanceStatus && (
+                    <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {seatRedFlags[activeAgent.id].stanceStatus}
+                    </span>
                   )}
-                  {seatStatuses[activeAgent.id] === "failed" && (
-                    <AlertCircle className="h-3 w-3 text-rose-500" />
-                  )}
-                  {activeSpeakerId === activeAgent.id
-                    ? "active speaker"
-                    : STATUS_LABEL[seatStatuses[activeAgent.id] || "queued"]}
-                </span>
+                  <span className="inline-flex items-center gap-1 font-semibold capitalize text-slate-800 dark:text-slate-100">
+                    {(activeSpeakerId === activeAgent.id ||
+                      seatStatuses[activeAgent.id] === "running") && (
+                      <Sparkles className="h-3 w-3 text-sky-400" />
+                    )}
+                    {seatStatuses[activeAgent.id] === "failed" && (
+                      <AlertCircle className="h-3 w-3 text-rose-500" />
+                    )}
+                    {activeSpeakerId === activeAgent.id
+                      ? "active speaker"
+                      : STATUS_LABEL[seatStatuses[activeAgent.id] || "queued"]}
+                  </span>
+                </div>
               </div>
+              {seatRedFlags[activeAgent.id]?.redFlag && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/12 px-2 py-1 text-[10px] font-medium text-rose-700 dark:text-rose-300">
+                  <span className="font-bold uppercase">Red Flag: </span>
+                  {seatRedFlags[activeAgent.id].reason || "Safety or evidence concern flagged for Chair audit."}
+                </div>
+              )}
               {seatConclusions[activeAgent.id] && (
                 <p className="line-clamp-2 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
                   {seatConclusions[activeAgent.id]}

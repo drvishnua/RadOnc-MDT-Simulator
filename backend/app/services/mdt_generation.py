@@ -135,6 +135,7 @@ async def generate_debate_contribution(
     own_independent_assessment: dict,
     peer_views: list[dict],
     max_tokens: int = 1100,
+    round_digest: list[dict] | None = None,
 ) -> RoundContribution:
     peers = [
         {
@@ -278,9 +279,20 @@ async def generate_debate_contribution(
         + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
         + "\nYOUR ROUND-1 POSITION:\n"
         + json.dumps(own, ensure_ascii=False, separators=(",", ":"))
+        + (
+            "\nCOMPACT ROUND-1 DIGEST (simplified conclusions, citations & red flags across active colleagues — engage directly by role without repeating transcripts):\n"
+            + json.dumps(round_digest, ensure_ascii=False, separators=(",", ":"))
+            if round_digest
+            else ""
+        )
         + "\nSELECTED PEER POSITIONS (compressed for local context limits):\n"
         + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
-        + "\nReturn a concise response with specific agreements, disagreements, and any reason for changing or retaining your position. The output format is schema-enforced."
+        + (
+            "\nFULL AUDITOR CROSS-EXAMINATION MANDATE (ROUND 2): Perform your complete quantitative, mathematical, safety, evidence, equity, or safeguarding audit against peers' Round 1 positions. Raise red_flag=true with red_flag_reason if any unsafe dose, resource barrier, or unverified claim appears.\n"
+            if profile.get("agent_id") in {"RO-09", "RO-10", "MO-07", "SO-08", "SG-02", "SG-03", "SG-05", "SV-02"}
+            else ""
+        )
+        + "\nReturn a concise response with specific agreements, disagreements, and any reason for changing or retaining your position, populating spoken_statement, simplified_conclusion, citations, red_flag, red_flag_reason, and stance_status ('refined'|'concur'|'dissent'). The output format is schema-enforced."
     )
     if not profile.get("evidence_exempt"):
         try:
@@ -501,6 +513,7 @@ async def generate_adversarial_contribution(
     own_debate_contribution: dict,
     peer_debate_views: list[dict],
     max_tokens: int = 1100,
+    round_digest: list[dict] | None = None,
 ) -> RoundContribution:
     # R3 receives a deliberately small, source-labelled sample. All 45 saved
     # contributions remain in storage and are supplied to the Chair in R4.
@@ -867,8 +880,15 @@ async def generate_adversarial_contribution(
         + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
         + "\nYOUR R1 AND COMPLETE OWN R2 RECORD (bounded fields):\n"
         + json.dumps(own, ensure_ascii=False, separators=(",", ":"))
+        + (
+            "\nCOMPACT ROUND-2 DIGEST (simplified conclusions, citations & raised red flags across active colleagues):\n"
+            + json.dumps(round_digest, ensure_ascii=False, separators=(",", ":"))
+            if round_digest
+            else ""
+        )
         + "\nSELECTED SOURCE-LABELLED R2 PEER SAMPLE:\n"
         + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
+        + "\nCONCISE CONCURRENCE RULE (STAGE 3): If your position is unchanged and your concerns are already resolved, set stance_status='concur' and emit a crisp 1-2 sentence concurrence in spoken_statement instead of repeating yourself; elaborate in 1-2 paragraphs ONLY if refining your stance (stance_status='refined') or lodging an explicit dissent for the Chair (stance_status='dissent'), raising red_flag=true if critical risk remains unresolved.\n"
         + "\nReturn concise, concrete findings only. The output format is schema-enforced."
     )
     if not profile.get("evidence_exempt"):

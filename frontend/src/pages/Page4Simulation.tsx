@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -13,7 +14,14 @@ import Auditorium3D from "../components/vmdt/Auditorium3D.js";
 import ConfirmDialog from "../components/vmdt/ConfirmDialog.js";
 import DoctorAvatar from "../components/vmdt/DoctorAvatar.js";
 import type { PreMDTStagingAssessment } from "../types.js";
-import type { AgentSeatStatus, CameraPanMode, VmdtAgentConfig } from "../virtualMdtTypes.js";
+import type { AgentSeatStatus, CameraPanMode, SeatRedFlagMeta, VmdtAgentConfig } from "../virtualMdtTypes.js";
+
+export interface RedFlagHeaderItem {
+  agentId: string;
+  roundNumber: number;
+  reason: string;
+  stanceStatus?: string;
+}
 
 interface Page4SimulationProps {
   preMdtStaging?: PreMDTStagingAssessment | null;
@@ -28,6 +36,8 @@ interface Page4SimulationProps {
   seatStatuses: Record<string, AgentSeatStatus>;
   seatConclusions: Record<string, string>;
   seatArguments: Record<string, string>;
+  seatRedFlags?: Record<string, SeatRedFlagMeta>;
+  redFlags?: RedFlagHeaderItem[];
   activeSpeakerId: string | null;
   selectedAgentId: string | null;
   isReadOnly?: boolean;
@@ -45,10 +55,10 @@ interface Page4SimulationProps {
 }
 
 const ROUND_LABELS: Record<number, string> = {
-  1: "Independent Assessment",
-  2: "MDT Debate",
-  3: "Adversarial Review",
-  4: "Chair Consensus",
+  1: "1. Opinions",
+  2: "2. Debate & Audit",
+  3: "3. Final Stances",
+  4: "4. Chair Consensus",
 };
 
 export const Page4Simulation: React.FC<Page4SimulationProps> = ({
@@ -63,6 +73,8 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
   seatStatuses,
   seatConclusions,
   seatArguments,
+  seatRedFlags = {},
+  redFlags = [],
   activeSpeakerId,
   selectedAgentId,
   isReadOnly = false,
@@ -79,9 +91,11 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
   onViewConsensus,
 }) => {
   const [confirmAction, setConfirmAction] = useState<"restart" | "stop" | null>(null);
+  const [showRedFlagsMenu, setShowRedFlagsMenu] = useState(false);
 
   const displayAgentId = selectedAgentId || activeSpeakerId;
   const displayAgent = agents.find((a) => a.id === displayAgentId) || null;
+  const displayRedFlag = displayAgentId ? seatRedFlags[displayAgentId] : undefined;
   const displayText =
     (displayAgentId && seatArguments[displayAgentId]) ||
     (displayAgentId && seatConclusions[displayAgentId]) ||
@@ -102,6 +116,7 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
           cameraPanMode={cameraPanMode}
           seatStatuses={seatStatuses}
           seatConclusions={seatConclusions}
+          seatRedFlags={seatRedFlags}
           activeSpeakerId={activeSpeakerId}
           selectedAgentId={selectedAgentId}
           onSelectAgent={onSelectAgent}
@@ -138,7 +153,7 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                       key={roundNum}
                       type="button"
                       onClick={() => onSelectRound(roundNum)}
-                      title={`Round ${roundNum}: ${ROUND_LABELS[roundNum]}`}
+                      title={ROUND_LABELS[roundNum]}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all ${
                         isActive
                           ? "bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.5)] dark:bg-sky-500"
@@ -147,7 +162,7 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                             : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                       }`}
                     >
-                      {roundNum === 1 ? `Round ${roundNum}` : roundNum}
+                      <span>{ROUND_LABELS[roundNum]}</span>
                       {isDone && !isActive && <Check className="h-3 w-3" />}
                     </button>
                   );
@@ -161,6 +176,55 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
               >
                 STG-00 Locked: {preMdtStaging.provisional_stage_label}
               </span>
+            )}
+
+            {redFlags.length > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowRedFlagsMenu((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/45 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-700 transition-colors hover:bg-rose-500/25 dark:text-rose-300"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>Red Flags ({redFlags.length})</span>
+                </button>
+                {showRedFlagsMenu && (
+                  <div className="mdt-scroll absolute left-0 top-9 z-40 max-h-64 w-80 overflow-y-auto rounded-2xl border border-rose-500/35 bg-white/95 p-2.5 shadow-2xl backdrop-blur-md dark:bg-slate-900/95">
+                    <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                      <span>Raised Safety &amp; Audit Vetoes</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowRedFlagsMenu(false)}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {redFlags.map((rf, idx) => (
+                        <button
+                          key={`${rf.agentId}-${rf.roundNumber}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectRound(rf.roundNumber as 1 | 2 | 3 | 4);
+                            onSelectAgent(rf.agentId);
+                            setShowRedFlagsMenu(false);
+                          }}
+                          className="w-full rounded-xl border border-rose-500/25 bg-rose-500/8 p-2 text-left text-[11px] transition-colors hover:bg-rose-500/15"
+                        >
+                          <div className="flex items-center justify-between font-bold text-rose-700 dark:text-rose-300">
+                            <span>{rf.agentId}</span>
+                            <span className="text-[10px]">Round {rf.roundNumber}</span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-slate-700 dark:text-slate-300">
+                            {rf.reason}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -277,9 +341,18 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                     </div>
                   </div>
                   <span className="shrink-0 text-[11px] font-medium text-blue-600 dark:text-sky-400">
-                    Round {activeRound} / {maxRounds}
+                    Stage {activeRound} / {maxRounds}
                   </span>
                 </div>
+
+                {displayRedFlag?.redFlag && (
+                  <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      Red Flag: {displayRedFlag.reason || "Safety or evidence issue flagged for Chair audit."}
+                    </span>
+                  </div>
+                )}
 
                 <div className="mdt-scroll mt-2 flex-1 overflow-y-auto pr-1 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
                   {displayText}

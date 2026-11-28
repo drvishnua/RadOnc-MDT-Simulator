@@ -86,22 +86,32 @@ async def run_independent_assessments(
                     p for p in PARTICIPATING_AGENT_PROFILES if p["agent_id"] in allowed_set
                 ]
 
-            semaphore = asyncio.Semaphore(RADONC_AGENT_CONCURRENCY)
+            profile_by_id = {p["agent_id"]: p for p in profiles_to_run}
+            pending_queue = [
+                p["agent_id"]
+                for p in profiles_to_run
+                if not (existing.get(p["agent_id"], "queued") == "completed" and not selected_agent_ids)
+            ]
+            worker_count = min(
+                max(1, controller.get_batch_concurrency(run_id, RADONC_AGENT_CONCURRENCY)),
+                max(1, len(pending_queue)),
+            )
             consecutive_infra_failures = 0
 
-            async def process_profile(profile: dict[str, str]) -> None:
+            async def worker() -> None:
                 nonlocal consecutive_infra_failures
-                agent_id = profile["agent_id"]
-                if existing.get(agent_id, "queued") == "completed" and not selected_agent_ids:
-                    return
-
-                if not await controller.check_execution_allowed(run_id, 1, agent_id):
-                    logger.info("Agent %s in run %s skipped (execution not allowed/stopped)", agent_id, run_id)
-                    return
-
-                async with semaphore:
+                while True:
+                    if not await controller.check_execution_allowed(run_id, 1):
+                        break
+                    agent_id = controller.pop_next_agent(run_id, 1, pending_queue)
+                    if agent_id is None:
+                        break
+                    profile = profile_by_id.get(agent_id)
+                    if profile is None:
+                        continue
                     if not await controller.check_execution_allowed(run_id, 1, agent_id):
-                        return
+                        logger.info("Agent %s in run %s skipped (execution not allowed/stopped)", agent_id, run_id)
+                        continue
                     if consecutive_infra_failures >= CIRCUIT_BREAKER_THRESHOLD:
                         run_store.save_agent_failure(
                             run_id=run_id,
@@ -111,7 +121,7 @@ async def run_independent_assessments(
                             retries=0,
                             schema_failures=0,
                         )
-                        return
+                        continue
                     started = time.perf_counter()
                     run_store.mark_agent_running(run_id, agent_id)
                     tracker: dict[str, Any] = {"retries": 0, "schema_failures": 0}
@@ -167,7 +177,8 @@ async def run_independent_assessments(
                     finally:
                         generation_telemetry_ctx.reset(token)
 
-            await asyncio.gather(*(process_profile(profile) for profile in profiles_to_run))
+            if pending_queue:
+                await asyncio.gather(*(worker() for _ in range(worker_count)))
             
             if not controller.is_simulation_stopped(run_id) and not controller.is_simulation_paused(run_id):
                 if not selected_agent_ids:

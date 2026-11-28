@@ -262,6 +262,28 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({
                   </div>
                 )}
 
+                {caseRecord.resolvedRedFlags && caseRecord.resolvedRedFlags.length > 0 && (
+                  <div className="border-t border-slate-200/80 pt-3 dark:border-slate-800">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                      Anti-Groupthink Red-Flag Resolution ({caseRecord.resolvedRedFlags.length})
+                    </h2>
+                    <div className="mt-1.5 space-y-1.5 text-xs">
+                      {caseRecord.resolvedRedFlags.map((rf, idx) => (
+                        <div
+                          key={`${rf.agent_id}-${idx}`}
+                          className="rounded-lg border border-rose-500/25 bg-rose-500/8 px-2.5 py-1.5 dark:text-slate-200"
+                        >
+                          <span className="font-bold text-rose-700 dark:text-rose-300">{rf.agent_id}: </span>
+                          <span className="font-medium">{rf.issue}</span>
+                          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                            Resolution: {rf.resolution}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="border-t border-slate-200/80 pt-3 dark:border-slate-800">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                     Follow-Up Plan & Next Steps

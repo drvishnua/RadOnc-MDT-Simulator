@@ -223,6 +223,12 @@ async def generate_agent_assessment(
     comorb_clause = f" with comorbidities of {comorb_str}" if comorbs else ""
 
     role_specific_prompt_additions = ""
+    if profile.get("agent_id") in ("RO-09", "SG-05") and round_number == 1:
+        role_specific_prompt_additions += (
+            "\n\nSMART AUDITOR BASELINE (ROUND 1):\n"
+            "- Emit a concise 1-2 sentence baseline constraint from your audit lens in `spoken_statement` / `preferred_educational_option`, "
+            "and reserve your full quantitative radiobiology or forensic evidence audit for Round 2 after peers present their initial plans.\n"
+        )
     if profile.get("agent_id") == "RO-01":
         role_specific_prompt_additions = (
             f"\n\nGUIDELINE COMPARISON FOCUS FOR RO-01:\n"
@@ -263,10 +269,12 @@ async def generate_agent_assessment(
         + prompt_evidence
         + role_specific_prompt_additions
         + "\n\nReturn ONLY a valid JSON object adhering strictly to the schema. "
-        "Keep arrays short (max 2 concise items each). Keep provisional_conclusion to 2-3 direct sentences. "
+        "Keep arrays short (max 2 concise items each). Keep provisional_conclusion and simplified_conclusion to 1-2 direct sentences. "
         "Required keys: position ('conditional', 'supports', or 'opposes' with explicit IF-CLAUSES; NEVER choose 'insufficient_information'), "
-        "provisional_conclusion, preferred_educational_option, perspective_summary, assumptions, unknowns, "
-        "discussion_options, conditional_options, evidence_gaps, uncertainty_notes, disagreement_notes, confidence."
+        "provisional_conclusion, preferred_educational_option, perspective_summary, spoken_statement (1-2 paragraph natural tumor-board prose, or 1-2 sentence baseline for RO-09/SG-05), "
+        "simplified_conclusion (crisp 1-2 sentence takeaway for tooltip and next-round digest), citations (list of guideline/trial names or IDs), "
+        "red_flag (boolean safety/evidence veto flag), red_flag_reason (string or null), stance_status ('initial'), "
+        "assumptions, unknowns, discussion_options, conditional_options, evidence_gaps, uncertainty_notes, disagreement_notes, confidence."
     )
 
     request_body: dict[str, Any] = {

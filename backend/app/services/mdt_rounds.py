@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import time
@@ -216,10 +217,10 @@ def _attach_r1_case_integrity_flags(peer_views: list[dict], round1_by_id: dict[s
     return peer_views
 
 
-async def _with_one_schema_retry(callable_, *args, retry_max_tokens: int):
+async def _with_one_schema_retry(callable_, *args, retry_max_tokens: int, **kwargs):
     ctx = generation_telemetry_ctx.get()
     try:
-        return await callable_(*args)
+        return await callable_(*args, **kwargs)
     except AgentGenerationError:
         if ctx is not None:
             ctx["retries"] = ctx.get("retries", 0) + 1
@@ -228,7 +229,7 @@ async def _with_one_schema_retry(callable_, *args, retry_max_tokens: int):
             "Retrying invalid structured MDT response with increased output budget (%s tokens).",
             retry_max_tokens,
         )
-        return await callable_(*args, max_tokens=retry_max_tokens)
+        return await callable_(*args, max_tokens=retry_max_tokens, **kwargs)
 
 
 def _run_post_round_quality_gates(
@@ -392,6 +393,33 @@ def _run_post_round_quality_gates(
     return audit
 
 
+def _build_round_digest(rows: list[dict], round_number: int) -> list[dict[str, Any]]:
+    """Build a compact inter-round digest using only simplified conclusions, citations, and red flags."""
+    field = "assessment" if round_number == 1 else "result"
+    digest: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("status") != "completed":
+            continue
+        payload = row.get(field)
+        if not isinstance(payload, dict):
+            continue
+        digest.append({
+            "agent_id": row.get("agent_id"),
+            "role": row.get("agent_name"),
+            "position": payload.get("position", "unknown"),
+            "stance_status": payload.get("stance_status") or ("initial" if round_number == 1 else "refined"),
+            "simplified_conclusion": (
+                payload.get("simplified_conclusion") or payload.get("provisional_conclusion") or ""
+            )[:320],
+            "citations": list(payload.get("citations") or [])[:5],
+            "red_flag": bool(payload.get("red_flag", False)),
+            "red_flag_reason": payload.get("red_flag_reason") or (
+                (payload.get("risk_flags") or [None])[0] if payload.get("red_flag") else None
+            ),
+        })
+    return digest
+
+
 async def run_mdt_round(
     run_id: str,
     round_number: int,
@@ -489,20 +517,35 @@ async def run_mdt_round(
                         p for p in PARTICIPATING_AGENT_PROFILES if p["agent_id"] in allowed_set
                     ]
 
-                semaphore = asyncio.Semaphore(RADONC_AGENT_CONCURRENCY)
+                r1_digest = _build_round_digest(round1_rows, 1) if round_number == 2 else None
+                r2_digest = _build_round_digest(round2_rows, 2) if round_number == 3 else None
+
+                profile_by_id = {p["agent_id"]: p for p in profiles_to_run}
+                pending_queue = [
+                    p["agent_id"]
+                    for p in profiles_to_run
+                    if not (p["agent_id"] in completed_ids and not selected_agent_ids)
+                ]
+                worker_count = min(
+                    max(1, controller.get_batch_concurrency(run_id, RADONC_AGENT_CONCURRENCY)),
+                    max(1, len(pending_queue)),
+                )
                 consecutive_infra_failures = 0
 
-                async def process_profile(profile: dict[str, str]) -> None:
+                async def worker() -> None:
                     nonlocal consecutive_infra_failures
-                    agent_id = profile["agent_id"]
-                    if agent_id in completed_ids and not selected_agent_ids:
-                        return
-                    if not await controller.check_execution_allowed(run_id, round_number, agent_id):
-                        logger.info("Agent %s in run %s R%d skipped (execution not allowed/stopped)", agent_id, run_id, round_number)
-                        return
-                    async with semaphore:
+                    while True:
+                        if not await controller.check_execution_allowed(run_id, round_number):
+                            break
+                        agent_id = controller.pop_next_agent(run_id, round_number, pending_queue)
+                        if agent_id is None:
+                            break
+                        profile = profile_by_id.get(agent_id)
+                        if profile is None:
+                            continue
                         if not await controller.check_execution_allowed(run_id, round_number, agent_id):
-                            return
+                            logger.info("Agent %s in run %s R%d skipped (execution not allowed/stopped)", agent_id, run_id, round_number)
+                            continue
                         if consecutive_infra_failures >= CIRCUIT_BREAKER_THRESHOLD:
                             run_store.save_round_failure(
                                 run_id, round_number, agent_id,
@@ -511,7 +554,7 @@ async def run_mdt_round(
                                 retries=0,
                                 schema_failures=0,
                             )
-                            return
+                            continue
                         started = time.perf_counter()
                         run_store.mark_round_agent_running(run_id, round_number, agent_id)
                         tracker: dict[str, Any] = {"retries": 0, "schema_failures": 0}
@@ -519,6 +562,11 @@ async def run_mdt_round(
                         try:
                             if round_number == 2:
                                 peer_views = _select_peer_views(profile, round1_rows, "assessment")
+                                r2_kwargs = (
+                                    {"round_digest": r1_digest}
+                                    if r1_digest and "round_digest" in inspect.signature(generate_debate_contribution).parameters
+                                    else {}
+                                )
                                 result = await _with_one_schema_retry(
                                     generate_debate_contribution,
                                     profile,
@@ -526,10 +574,16 @@ async def run_mdt_round(
                                     round1_by_id[agent_id],
                                     peer_views,
                                     retry_max_tokens=1000,
+                                    **r2_kwargs,
                                 )
                             else:
                                 peer_views = _select_peer_views(profile, round2_rows, "result", max_total=5)
                                 peer_views = _attach_r1_case_integrity_flags(peer_views, round1_by_id)
+                                r3_kwargs = (
+                                    {"round_digest": r2_digest}
+                                    if r2_digest and "round_digest" in inspect.signature(generate_adversarial_contribution).parameters
+                                    else {}
+                                )
                                 result = await _with_one_schema_retry(
                                     generate_adversarial_contribution,
                                     profile,
@@ -538,6 +592,7 @@ async def run_mdt_round(
                                     round2_by_id[agent_id],
                                     peer_views,
                                     retry_max_tokens=1500,
+                                    **r3_kwargs,
                                 )
                             consecutive_infra_failures = 0
                             run_store.save_round_success(
@@ -586,7 +641,8 @@ async def run_mdt_round(
                         finally:
                             generation_telemetry_ctx.reset(token)
 
-                await asyncio.gather(*(process_profile(profile) for profile in profiles_to_run))
+                if pending_queue:
+                    await asyncio.gather(*(worker() for _ in range(worker_count)))
 
             if not controller.is_round_stopped(run_id, round_number) and not controller.is_round_paused(run_id, round_number):
                 run_store.mark_round_finished(run_id, round_number)

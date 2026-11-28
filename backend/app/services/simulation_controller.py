@@ -33,6 +33,56 @@ class SimulationController:
         # Set of paused entities for quick sync checks
         self._paused_runs: set[str] = set()
         self._paused_rounds: set[tuple[str, int]] = set()
+        # Per-run orchestration preferences & per-round priority queues
+        self._run_concurrency: dict[str, int] = {}
+        self._pause_between_rounds_runs: set[str] = set()
+        self._priority_queues: dict[tuple[str, int], list[str]] = {}
+
+    def configure_run(
+        self,
+        run_id: str,
+        *,
+        batch_concurrency: int = 1,
+        pause_between_rounds: bool = False,
+    ) -> None:
+        """Store per-run parallel batch concurrency and round-boundary pause behavior."""
+        clamped = max(1, min(6, int(batch_concurrency)))
+        self._run_concurrency[run_id] = clamped
+        if pause_between_rounds:
+            self._pause_between_rounds_runs.add(run_id)
+        else:
+            self._pause_between_rounds_runs.discard(run_id)
+
+    def get_batch_concurrency(self, run_id: str, fallback: int = 1) -> int:
+        return self._run_concurrency.get(run_id, max(1, min(6, int(fallback))))
+
+    def prioritize_agent(self, run_id: str, round_number: int, agent_id: str) -> None:
+        """Push an agent to the front of the active round batch queue."""
+        key = (run_id, round_number)
+        queue = self._priority_queues.setdefault(key, [])
+        clean_id = agent_id.strip().upper()
+        if clean_id in queue:
+            queue.remove(clean_id)
+        queue.insert(0, clean_id)
+        logger.info("Prioritized agent %s to front of queue for run %s Round %d.", clean_id, run_id, round_number)
+
+    def pop_next_agent(
+        self,
+        run_id: str,
+        round_number: int,
+        pending_queue: list[str],
+    ) -> str | None:
+        """Pop the highest-priority pending agent from pending_queue."""
+        key = (run_id, round_number)
+        prio = self._priority_queues.get(key)
+        while prio:
+            candidate = prio.pop(0)
+            if candidate in pending_queue:
+                pending_queue.remove(candidate)
+                return candidate
+        if pending_queue:
+            return pending_queue.pop(0)
+        return None
 
     def _get_run_event(self, run_id: str) -> asyncio.Event:
         if run_id not in self._run_resume_events:
@@ -252,6 +302,9 @@ class SimulationController:
             logger.info("Full simulation %s halted after R1 (stopped).", run_id)
             return
 
+        if run_id in self._pause_between_rounds_runs and not self.is_simulation_paused(run_id):
+            self.pause_simulation(run_id)
+
         # Round 2: MDT Debate
         if not await self.check_execution_allowed(run_id, 2):
             logger.info("Full simulation %s stopped before R2.", run_id)
@@ -270,6 +323,9 @@ class SimulationController:
             logger.info("Full simulation %s halted after R2 (stopped).", run_id)
             return
 
+        if run_id in self._pause_between_rounds_runs and not self.is_simulation_paused(run_id):
+            self.pause_simulation(run_id)
+
         # Round 3: Adversarial Review
         if not await self.check_execution_allowed(run_id, 3):
             logger.info("Full simulation %s stopped before R3.", run_id)
@@ -287,6 +343,9 @@ class SimulationController:
         if self.is_simulation_stopped(run_id):
             logger.info("Full simulation %s halted after R3 (stopped).", run_id)
             return
+
+        if run_id in self._pause_between_rounds_runs and not self.is_simulation_paused(run_id):
+            self.pause_simulation(run_id)
 
         # Round 4: Chair Synthesis
         if not await self.check_execution_allowed(run_id, 4):

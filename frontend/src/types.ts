@@ -103,6 +103,12 @@ export type AgentAssessmentResult = {
   conditional_options?: ConditionalOptionItem[];
   case_facts?: string[];
   case_data_integrity_flags?: string[];
+  spoken_statement?: string;
+  simplified_conclusion?: string;
+  citations?: string[];
+  red_flag?: boolean;
+  red_flag_reason?: string | null;
+  stance_status?: "initial" | "refined" | "concur" | "dissent";
   safety_boundary: string;
   not_a_treatment_instruction: boolean;
 };
@@ -266,6 +272,12 @@ export type RoundAgentResult = {
     position_changes: string[];
     remaining_unknowns: string[];
     risk_flags: string[];
+    spoken_statement?: string;
+    simplified_conclusion?: string;
+    citations?: string[];
+    red_flag?: boolean;
+    red_flag_reason?: string | null;
+    stance_status?: "initial" | "refined" | "concur" | "dissent";
     case_data_integrity_flags?: string[];
     source_reference_integrity_flags?: string[];
     source_opinion_responses?: {
@@ -322,10 +334,27 @@ export type FinalMDTReport = {
   chair_conclusion: string;
   overall_educational_synthesis: string;
   primary_recommendation?: string;
-  clinical_rationale_synthesis?: string[];
-  specialty_weighting?: Array<{ team: string; weight: number; color: string; rationale?: string }>;
+  clinical_rationale?: string;
+  clinical_rationale_synthesis?: string;
+  specialty_weighting?: Array<{
+    team: string;
+    weight?: number;
+    weight_percent?: number;
+    color?: string;
+    rationale?: string;
+    driver?: string;
+  }>;
+  dissenting_views?: string[];
   dissenting_alternative_views?: string[];
+  resolved_red_flags?: Array<{ agent_id: string; issue: string; resolution: string }>;
+  follow_up_plan?: string[];
   follow_up_plan_next_steps?: string[];
+  summary_cards?: {
+    radiation_plan: string;
+    systemic_therapy: string;
+    surgical_plan: string;
+    consensus_percent: number;
+  } | null;
   consensus_points: string[];
   recorded_agreements?: string[];
   source_opinion_review_coverage?: string[];
