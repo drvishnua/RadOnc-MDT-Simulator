@@ -262,12 +262,18 @@ async def generate_debate_contribution(
         "they are not new case facts and do not prove the opposite finding. Treat the flagged claim "
         "as unverified/quarantined, do not repeat it as a clinical fact, do not use it to justify "
         "agreement or a position change, and do not infer the opposite. Do not reproduce or quote the literal TNM/stage values from a flagged assertion, even when attributing or rebutting it; refer only to 'the flagged unsupported staging assertion'. If relevant, attribute it only as an "
-        "unverified statement from that named R1 contribution and explain that the source case does "
+        "attribute it only as an unverified statement from that named R1 contribution and explain that the source case does "
         "not establish it. The verbatim case and structured fields remain authoritative.\n"
-        f"ROLE: {profile['name']}\nMANDATE: {profile['mandate']}\nCLINICAL PHILOSOPHY: {profile.get('clinical_philosophy', '')}\n"
+        + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
+            profile,
+            available_resources=list(case.resource_context or []),
+            unavailable_resources=list(getattr(case, "unavailable_resources", None) or []),
+        )
+        + "\n"
+        f"ROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
         "SUPPLIED CASE:\n"
         + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
-        + "\nSTAGING LOCK (STG-00): Do NOT rethink, re-stage, or dispute T/N/M values during debate or adversarial review; accept STG-00's fixed staging and NEVER revert to a redacted/discrepant N0 or alternative T/N/M value.\n"
+        + "\nSTAGING LOCK (STG-00): Do NOT rethink, re-stage, or dispute T/N/M values during debate or adversarial review; accept STG-00's fixed staging and NEVER revert to a redacted/discrepant nodal status or alternative T/N/M value.\n"
         + "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; source statements, not verified facts or your endorsement):\n"
         + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
         + "\nYOUR ROUND-1 POSITION:\n"
@@ -276,15 +282,16 @@ async def generate_debate_contribution(
         + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
         + "\nReturn a concise response with specific agreements, disagreements, and any reason for changing or retaining your position. The output format is schema-enforced."
     )
-    try:
-        from app.services.evidence_retrieval import get_evidence_retrieval_engine
-        engine = get_evidence_retrieval_engine()
-        passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
-        evidence_context = engine.format_prompt_injection(passages)
-        if evidence_context:
-            prompt += f"\n\n{evidence_context}"
-    except Exception as exc:
-        logger.debug("Evidence retrieval omitted in generate_debate_contribution: %s", exc)
+    if not profile.get("evidence_exempt"):
+        try:
+            from app.services.evidence_retrieval import get_evidence_retrieval_engine
+            engine = get_evidence_retrieval_engine()
+            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
+            evidence_context = engine.format_prompt_injection(passages)
+            if evidence_context:
+                prompt += f"\n\n{evidence_context}"
+        except Exception as exc:
+            logger.debug("Evidence retrieval omitted in generate_debate_contribution: %s", exc)
 
     draft = await _generate_structured(prompt, Round2ContributionDraft, max_tokens)
     payload = draft.model_dump()
@@ -734,14 +741,14 @@ async def generate_adversarial_contribution(
         "or condition; partly_preserved when it retains only part; omitted only when the supplied R2 "
         "text itself drops or materially distorts it; use unclear when the supplied material is "
         "insufficient to assess. Assess only the supplied R2 records and never generalise a bounded "
-        "sample to all 45 roles. Do not treat an unknown clinical prerequisite as proof that an "
+        "sample to all MDT roles. Do not treat an unknown clinical prerequisite as proof that an "
         "option/condition was omitted. If an option/condition was actually omitted, weakened, "
         "conflated, or misrepresented in supplied R2 text, make a source-linked challenge naming CASE:case_summary "
         "and the exact R2:AGENT_ID, the claim/condition, the data or reasoning gap, its possible "
         "effect on the educational synthesis, and what information would resolve it. Do not "
         "manufacture challenges; if the records do not support one, leave the challenge list "
-        "empty and explain the limitation. The peer digest is a bounded sample of at most 5 of "
-        "44 other roles, not the full MDT. Never generalise it to unshown roles or claim all roles "
+        "empty and explain the limitation. The peer digest is a bounded sample of at most 5 "
+        "peer roles, not the full MDT. Never generalise it to unshown roles or claim all roles "
         "agree. Your saved R2 contribution and each supplied peer may include server-computed "
         "provenance audit flags and an exact excerpt from that R2 response. These flags are "
         "deterministic source-attribution/scope audit metadata, not clinical evidence or proof that "
@@ -778,9 +785,9 @@ async def generate_adversarial_contribution(
         "narrative/structured fields; overbroad agreement or consensus claims; unsupported "
         "efficacy, safety, guideline, trial, or citation claims; and omitted case-stated "
         "uncertainties or supplied patient, resource, or governance constraints. "
-        "WHOLE-MDT CONSENSUS SCOPE CHECK: the supplied peer sample is not a complete 45-role roll-up. "
-        "When a supplied R2 record claims that the entire MDT or all 45 roles agree without a complete "
-        "45-role contribution set and deterministic proposition-level roll-up in this input, create a "
+        "WHOLE-MDT CONSENSUS SCOPE CHECK: the supplied peer sample is not a complete MDT-wide roll-up. "
+        "When a supplied R2 record claims that the entire MDT or all MDT roles agree without a complete "
+        "MDT-wide contribution set and deterministic proposition-level roll-up in this input, create a "
         "source-linked substantive_challenges entry naming that exact R2:AGENT_ID and quoting a short "
         "exact contiguous phrase from that peer's supplied R2 text. Explain that the bounded sample "
         "cannot establish whole-MDT agreement. Explicitly reject or qualify the quoted claim in "
@@ -846,10 +853,16 @@ async def generate_adversarial_contribution(
         + f"ALLOWED ROUND SOURCE IDS: {', '.join(allowed_source_ids)}\n"
         + f"ALLOWED SOURCE-OPINION REVIEW PEER IDS (the only permitted R2 evidence_peer_id values and R2 citations inside source_opinion_reviews): {', '.join(sorted(allowed_peer_source_ids))}\n"
         + f"FORBIDDEN FOR SOURCE-OPINION REVIEWS: R2:{profile['agent_id']} is your own R2 record, not a peer; never cite it as review evidence. This narrower peer-only list overrides ALLOWED ROUND SOURCE IDS for source_opinion_reviews.\n"
-        f"ROLE: {profile['name']}\nMANDATE: {profile['mandate']}\nCLINICAL PHILOSOPHY: {profile.get('clinical_philosophy', '')}\n"
+        + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
+            profile,
+            available_resources=list(case.resource_context or []),
+            unavailable_resources=list(getattr(case, "unavailable_resources", None) or []),
+        )
+        + "\n"
+        f"ROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
         "SUPPLIED CASE:\n"
         + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
-        + "\nSTAGING LOCK (STG-00): Do NOT rethink, re-stage, or dispute T/N/M values during debate or adversarial review; accept STG-00's fixed staging and NEVER revert to a redacted/discrepant N0 or alternative T/N/M value.\n"
+        + "\nSTAGING LOCK (STG-00): Do NOT rethink, re-stage, or dispute T/N/M values during debate or adversarial review; accept STG-00's fixed staging and NEVER revert to a redacted/discrepant nodal status or alternative T/N/M value.\n"
         + "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; not verified facts):\n"
         + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
         + "\nYOUR R1 AND COMPLETE OWN R2 RECORD (bounded fields):\n"
@@ -858,15 +871,16 @@ async def generate_adversarial_contribution(
         + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
         + "\nReturn concise, concrete findings only. The output format is schema-enforced."
     )
-    try:
-        from app.services.evidence_retrieval import get_evidence_retrieval_engine
-        engine = get_evidence_retrieval_engine()
-        passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
-        evidence_context = engine.format_prompt_injection(passages)
-        if evidence_context:
-            prompt += f"\n\n{evidence_context}"
-    except Exception as exc:
-        logger.debug("Evidence retrieval omitted in generate_adversarial_contribution: %s", exc)
+    if not profile.get("evidence_exempt"):
+        try:
+            from app.services.evidence_retrieval import get_evidence_retrieval_engine
+            engine = get_evidence_retrieval_engine()
+            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
+            evidence_context = engine.format_prompt_injection(passages)
+            if evidence_context:
+                prompt += f"\n\n{evidence_context}"
+        except Exception as exc:
+            logger.debug("Evidence retrieval omitted in generate_adversarial_contribution: %s", exc)
 
     draft = await _generate_structured(prompt, AdversarialContributionDraft, max_tokens)
     payload = draft.model_dump()

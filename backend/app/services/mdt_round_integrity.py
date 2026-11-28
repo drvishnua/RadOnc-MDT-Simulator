@@ -64,6 +64,12 @@ def _audit_source_references(payload: dict, allowed: set[tuple[str, str]]) -> li
     # Chair can disclose it instead of presenting it as cross-role agreement.
     response = str(payload.get("response_to_other_perspectives") or "").casefold()
     unsupported_scope_phrases = (
+        "all 37 roles",
+        "all 37 agents",
+        "all 37 specialists",
+        "all 38 roles",
+        "all 38 agents",
+        "all 38 specialists",
         "all 45 roles",
         "all 45 agents",
         "all 45 specialists",

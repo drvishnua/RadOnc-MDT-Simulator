@@ -4,7 +4,7 @@ import json
 from fastapi.testclient import TestClient
 
 from app.agent_schemas import AgentAssessment
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, PARTICIPATING_AGENT_PROFILES
 from app.main import app
 from app.round_schemas import FinalMDTReport, FinalReportDraft, RoundContribution
 from app.schemas import SyntheticCase
@@ -108,23 +108,23 @@ def _create_complete_round1(monkeypatch, tmp_path):
     )
     assert response.status_code == 200
     run_id = response.json()["run_id"]
-    assert client.get(f"/api/runs/{run_id}").json()["completed_count"] == len(AGENT_PROFILES)
+    assert client.get(f"/api/runs/{run_id}").json()["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
 
     # A fresh dashboard mount must be able to retrieve saved R1 progress and contributions.
     r1_summary = client.get(f"/api/runs/{run_id}").json()
     r1_results_response = client.get(f"/api/runs/{run_id}/results")
-    assert r1_summary["completed_count"] == len(AGENT_PROFILES)
+    assert r1_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
     assert r1_summary["progress_percent"] == 100.0
     assert r1_results_response.status_code == 200
     r1_results = r1_results_response.json()["results"]
-    assert len(r1_results) == len(AGENT_PROFILES)
+    assert len(r1_results) == len(PARTICIPATING_AGENT_PROFILES)
     assert all(item["status"] == "completed" and item["assessment"] is not None for item in r1_results)
     return run_id
 
 
 def test_round_input_gate_requires_exactly_one_structured_record_per_expected_specialist():
     import pytest
-    from app.agents.catalog import AGENT_PROFILES
+    from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
 
     rows = [
         {
@@ -136,20 +136,20 @@ def test_round_input_gate_requires_exactly_one_structured_record_per_expected_sp
                 "position": "insufficient_information",
             },
         }
-        for profile in AGENT_PROFILES
+        for profile in PARTICIPATING_AGENT_PROFILES
     ]
     payloads = mdt_rounds._require_exact_completed_role_payloads(
         rows, "assessment", "Round 1"
     )
-    assert set(payloads) == {profile["agent_id"] for profile in AGENT_PROFILES}
-    assert len(payloads) == len(AGENT_PROFILES)
+    assert set(payloads) == {profile["agent_id"] for profile in PARTICIPATING_AGENT_PROFILES}
+    assert len(payloads) == len(PARTICIPATING_AGENT_PROFILES)
 
     with pytest.raises(RuntimeError, match="duplicates=.*RO-01"):
         mdt_rounds._require_exact_completed_role_payloads(
             rows + [dict(rows[0])], "assessment", "Round 1"
         )
 
-    missing_role_id = AGENT_PROFILES[-1]["agent_id"]
+    missing_role_id = PARTICIPATING_AGENT_PROFILES[-1]["agent_id"]
     with pytest.raises(RuntimeError, match=f"missing=.*{missing_role_id}"):
         mdt_rounds._require_exact_completed_role_payloads(
             rows[:-1], "assessment", "Round 1"
@@ -219,7 +219,7 @@ def test_four_rounds_require_full_previous_round_and_preserve_all_roles(monkeypa
 
     async def fake_chair(run_id_arg, case, round1, round2, round3):
         assert run_id_arg == run_id
-        assert len(round1) == len(round2) == len(round3) == len(AGENT_PROFILES)
+        assert len(round1) == len(round2) == len(round3) == len(PARTICIPATING_AGENT_PROFILES)
         return _final_report(run_id_arg, case, round1, round2, round3)
 
     monkeypatch.setattr(mdt_rounds, "generate_debate_contribution", fake_debate)
@@ -230,23 +230,23 @@ def test_four_rounds_require_full_previous_round_and_preserve_all_roles(monkeypa
     assert r2.status_code == 200
     r2_summary = client.get(f"/api/runs/{run_id}/rounds/2").json()
     assert r2_summary["status"] == "completed"
-    assert r2_summary["completed_count"] == len(AGENT_PROFILES)
+    assert r2_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
     # Re-fetch after the round has finished, as the frontend does after a refresh.
     r2_results_response = client.get(f"/api/runs/{run_id}/rounds/2/results")
     assert r2_results_response.status_code == 200
     r2_results = r2_results_response.json()["results"]
-    assert len(r2_results) == len(AGENT_PROFILES)
+    assert len(r2_results) == len(PARTICIPATING_AGENT_PROFILES)
     assert all(item["status"] == "completed" and item["result"]["position"] == "conditional" for item in r2_results)
 
     r3 = client.post(f"/api/runs/{run_id}/rounds/3")
     assert r3.status_code == 200
     r3_summary = client.get(f"/api/runs/{run_id}/rounds/3").json()
     assert r3_summary["status"] == "completed"
-    assert r3_summary["completed_count"] == len(AGENT_PROFILES)
+    assert r3_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
     r3_results_response = client.get(f"/api/runs/{run_id}/rounds/3/results")
     assert r3_results_response.status_code == 200
     r3_results = r3_results_response.json()["results"]
-    assert len(r3_results) == len(AGENT_PROFILES)
+    assert len(r3_results) == len(PARTICIPATING_AGENT_PROFILES)
     assert all(item["status"] == "completed" and item["result"]["position"] == "conditional" for item in r3_results)
 
     r4 = client.post(f"/api/runs/{run_id}/rounds/4")
@@ -277,9 +277,9 @@ def test_four_rounds_require_full_previous_round_and_preserve_all_roles(monkeypa
     # not reuse the fake/model-authored report's consensus point or omit discussion.
     saved_report = report.json()
     agreements = saved_report["recorded_agreements"]
-    assert len(agreements) == 2 * len(AGENT_PROFILES)
-    assert sum(item.startswith("Round 2 —") for item in agreements) == len(AGENT_PROFILES)
-    assert sum(item.startswith("Round 3 —") for item in agreements) == len(AGENT_PROFILES)
+    assert len(agreements) == 2 * len(PARTICIPATING_AGENT_PROFILES)
+    assert sum(item.startswith("Round 2 —") for item in agreements) == len(PARTICIPATING_AGENT_PROFILES)
+    assert sum(item.startswith("Round 3 —") for item in agreements) == len(PARTICIPATING_AGENT_PROFILES)
     assert all("not independently validated as a shared proposition" in item for item in agreements)
     assert saved_report["consensus_points"] == []
     assert saved_report["consensus_status"] == "insufficient_information"
@@ -614,7 +614,7 @@ def test_r2_and_r3_prompts_require_source_linked_peer_engagement(monkeypatch):
     assert "YOUR R1 AND COMPLETE OWN R2 RECORD" in prompts[1]
     assert "The surgical assessment and multimodality options remain distinct" in prompts[1]
     assert "CASE:case_summary — do not collapse the two conditional options" in prompts[1]
-    assert "bounded sample of at most 5 of 44 other roles" in prompts[1]
+    assert "bounded sample of at most 5 peer roles, not the full MDT" in prompts[1]
     assert "never relabel an R2 peer as R1" in prompts[1]
     assert "the referenced role records" in prompts[1]
     assert "cite only the outer R2:AGENT_ID label" in prompts[1]
@@ -1000,11 +1000,12 @@ def test_chair_prompt_samples_each_position_when_round_three_counts_are_tied(mon
         scenario_title="Chair tied position prompt sample",
         case_summary="Fictional case used only to test balanced source sampling.",
     )
-    round1 = _chair_rows("assessment", ["insufficient_information"] * len(AGENT_PROFILES))
-    round2 = _chair_rows("result", ["insufficient_information"] * len(AGENT_PROFILES))
+    round1 = _chair_rows("assessment", ["insufficient_information"] * len(PARTICIPATING_AGENT_PROFILES))
+    round2 = _chair_rows("result", ["insufficient_information"] * len(PARTICIPATING_AGENT_PROFILES))
+    half = (len(PARTICIPATING_AGENT_PROFILES) - 1) // 2
     round3 = _chair_rows(
         "result",
-        ["supports"] * 24 + ["opposes"] * 24 + ["insufficient_information"],
+        ["supports"] * half + ["opposes"] * half + ["insufficient_information"],
     )
 
     asyncio.run(
@@ -1024,7 +1025,9 @@ def test_chair_prompt_samples_each_position_when_round_three_counts_are_tied(mon
     sampled = digest["non_modal_views"]
     sampled_agents = {item["agent"] for item in sampled}
     sampled_positions = {item["position"] for item in sampled}
-    assert {"RO-01", "RO-02", "SO-06", "SO-07", "SV-03"}.issubset(sampled_agents)
+    first_oppose_roles = {round3[half]["agent_id"], round3[half + 1]["agent_id"]}
+    last_role = round3[2 * half]["agent_id"]
+    assert ({"RO-01", "RO-02", last_role} | first_oppose_roles).issubset(sampled_agents)
     assert {"supports", "opposes", "insufficient_information"}.issubset(sampled_positions)
 
 
@@ -1121,7 +1124,9 @@ def test_chair_reconciliation_preserves_all_groups_when_round3_top_positions_tie
         scenario_title="Synthetic tied-position test",
         case_summary="Fictional case used only to verify tied position labels are not arbitrarily ranked.",
     )
-    positions = ["supports"] * 22 + ["opposes"] * 22 + ["insufficient_information"]
+    total_roles = len(PARTICIPATING_AGENT_PROFILES)
+    half = (total_roles - 1) // 2
+    positions = ["supports"] * half + ["opposes"] * half + ["insufficient_information"]
     round1 = _chair_rows("assessment", positions)
     round2 = _chair_rows("result", positions)
     round3 = _chair_rows("result", positions)
@@ -1142,7 +1147,7 @@ def test_chair_reconciliation_preserves_all_groups_when_round3_top_positions_tie
     }
     visible_history = " ".join(report.minority_and_dissenting_views)
     assert all(agent_id in visible_history for agent_id in expected_roles)
-    assert "RO-45" not in visible_history
+    assert f"RO-{total_roles:02d}" not in visible_history
     assert "no unique modal position" in " ".join(report.unresolved_disagreements).casefold()
     assert report.consensus_status == "insufficient_information"
     assert report.consensus_points == []
@@ -1303,14 +1308,14 @@ def test_round_three_peer_selector_enforces_small_bounded_sample():
     assert len(set(selected_categories)) == 5
     assert current["category"] not in selected_categories
 
-    # The 15-record R2 sample should cover all seven categories before repeats.
+    # The 13-record R2 sample covers all six participating categories before repeats (3 own + 5x2 others).
     selected_r2 = mdt_rounds._select_peer_views(current, rows, "result", max_total=15)
     r2_category_counts = {
         category: selected_r2_categories.count(category)
         for category in ordered_categories
         for selected_r2_categories in [[profile_categories[item["agent_id"]] for item in selected_r2]]
     }
-    assert len(selected_r2) == 15
+    assert len(selected_r2) == 13
     assert r2_category_counts[current["category"]] == 3
     assert all(
         count == 2 for category, count in r2_category_counts.items()
@@ -2728,7 +2733,7 @@ def test_failed_round_agent_resumes_without_replacing_completed_peer_records(mon
     assert started.status_code == 200
     failed_summary = client.get(f"/api/runs/{run_id}/rounds/2").json()
     assert failed_summary["status"] == "completed_with_errors"
-    assert failed_summary["completed_count"] == len(AGENT_PROFILES) - 1
+    assert failed_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES) - 1
     assert failed_summary["failed_count"] == 1
 
     before_resume = client.get(f"/api/runs/{run_id}/rounds/2/results").json()["results"]
@@ -2746,7 +2751,7 @@ def test_failed_round_agent_resumes_without_replacing_completed_peer_records(mon
     assert resumed.status_code == 200
     final_summary = client.get(f"/api/runs/{run_id}/rounds/2").json()
     assert final_summary["status"] == "completed"
-    assert final_summary["completed_count"] == len(AGENT_PROFILES)
+    assert final_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
     assert final_summary["failed_count"] == 0
     assert attempts["RO-01"] == 3
 
@@ -2782,12 +2787,12 @@ def test_failed_round_three_agent_resumes_without_replacing_completed_peer_recor
     assert client.post(f"/api/runs/{run_id}/rounds/2").status_code == 200
     r2_summary = client.get(f"/api/runs/{run_id}/rounds/2").json()
     assert r2_summary["status"] == "completed"
-    assert r2_summary["completed_count"] == len(AGENT_PROFILES)
+    assert r2_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
 
     assert client.post(f"/api/runs/{run_id}/rounds/3").status_code == 200
     failed_summary = client.get(f"/api/runs/{run_id}/rounds/3").json()
     assert failed_summary["status"] == "completed_with_errors"
-    assert failed_summary["completed_count"] == len(AGENT_PROFILES) - 1
+    assert failed_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES) - 1
     assert failed_summary["failed_count"] == 1
 
     before_resume = client.get(f"/api/runs/{run_id}/rounds/3/results").json()["results"]
@@ -2805,7 +2810,7 @@ def test_failed_round_three_agent_resumes_without_replacing_completed_peer_recor
     assert resumed.status_code == 200
     final_summary = client.get(f"/api/runs/{run_id}/rounds/3").json()
     assert final_summary["status"] == "completed"
-    assert final_summary["completed_count"] == len(AGENT_PROFILES)
+    assert final_summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES)
     assert final_summary["failed_count"] == 0
     assert attempts["RO-01"] == 3
 
@@ -2834,7 +2839,7 @@ def test_chair_failure_retry_and_saved_four_round_records_survive_database_reini
         nonlocal chair_attempts
         chair_attempts += 1
         assert run_id_arg == run_id
-        assert len(round1) == len(round2) == len(round3) == len(AGENT_PROFILES)
+        assert len(round1) == len(round2) == len(round3) == len(PARTICIPATING_AGENT_PROFILES)
         if chair_attempts <= 2:
             raise AgentGenerationError("intentional Chair structured-output failure")
         return _final_report(run_id_arg, case, round1, round2, round3)
@@ -2934,8 +2939,8 @@ print(json.dumps({
     assert restarted_state == {
         "run_id": run_id,
         "case_snapshot_sha256": run_before_restart["case_snapshot_sha256"],
-        "r1_completed": len(AGENT_PROFILES),
-        "round_completed": [len(AGENT_PROFILES), len(AGENT_PROFILES), 1],
+        "r1_completed": len(PARTICIPATING_AGENT_PROFILES),
+        "round_completed": [len(PARTICIPATING_AGENT_PROFILES), len(PARTICIPATING_AGENT_PROFILES), 1],
         "chair_report_available": True,
         "chair_consensus_status": "insufficient_information",
     }

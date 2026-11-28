@@ -55,7 +55,7 @@ import {
 const SETTINGS_KEY = "vmdt-settings-v1";
 const PROFILE_KEY = "vmdt-profile-v1";
 const ARCHIVE_KEY = "vmdt-archived-cases-v1";
-const AGENT_OVERRIDES_KEY = "vmdt-agent-overrides-v2";
+const AGENT_OVERRIDES_KEY = "vmdt-agent-overrides-v3";
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -184,7 +184,7 @@ export function App() {
     }
   }, [form]);
 
-  // Fetch live 49 agents, Ollama runtime & any active run on startup
+  // Fetch live 38 agents, Ollama runtime & any active run on startup
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -261,10 +261,11 @@ export function App() {
         patient_goals: linesToList(sourceForm.patient_goals || ""),
         social_context: linesToList(sourceForm.social_context || ""),
         resource_context: [...settings.availableFacilities],
+        unavailable_resources: [...settings.unavailableFacilities],
         known_unknowns: linesToList(sourceForm.known_unknowns || ""),
       };
     },
-    [form, settings.availableFacilities],
+    [form, settings.availableFacilities, settings.unavailableFacilities],
   );
 
   // Page 2 -> Page 3 Audit logic (/api/cases/screen-intake + deterministic team checks)
@@ -392,23 +393,31 @@ export function App() {
         consensusPercent: consensusPct,
         createdAt: nowStr,
         primaryRecommendation:
+          backendReport?.primary_recommendation ||
           backendReport?.chair_conclusion ||
           backendReport?.overall_educational_synthesis ||
           "Simulation stopped before Chair synthesis completed.",
         clinicalRationale:
-          backendReport?.consensus_points?.length
-            ? backendReport.consensus_points
-            : backendReport?.recorded_agreements?.slice(0, 4) ?? [
-                `STG-00 Stage: ${stageStr}`,
-                `${completedCount} specialists recorded round outputs.`,
-              ],
+          backendReport?.clinical_rationale_synthesis?.length
+            ? backendReport.clinical_rationale_synthesis
+            : backendReport?.consensus_points?.length
+              ? backendReport.consensus_points
+              : backendReport?.recorded_agreements?.slice(0, 4) ?? [
+                  `STG-00 Stage: ${stageStr}`,
+                  `${completedCount} specialists recorded round outputs.`,
+                ],
         followUpPlan:
-          backendReport?.missing_information_before_real_world_review?.length
-            ? backendReport.missing_information_before_real_world_review
-            : backendReport?.major_uncertainties ?? [
-                "Verify missing diagnostic biomarkers and imaging findings prior to clinical review.",
-              ],
-        dissentingViews: backendReport?.minority_and_dissenting_views ?? [],
+          backendReport?.follow_up_plan_next_steps?.length
+            ? backendReport.follow_up_plan_next_steps
+            : backendReport?.missing_information_before_real_world_review?.length
+              ? backendReport.missing_information_before_real_world_review
+              : backendReport?.major_uncertainties ?? [
+                  "Verify missing diagnostic biomarkers and imaging findings prior to clinical review.",
+                ],
+        dissentingViews:
+          backendReport?.dissenting_alternative_views?.length
+            ? backendReport.dissenting_alternative_views
+            : backendReport?.minority_and_dissenting_views ?? [],
         radiationPlan:
           conclusionsMap["RO-01"] ||
           conclusionsMap["RO-02"] ||
@@ -423,12 +432,23 @@ export function App() {
         evidenceSummary:
           backendReport?.consensus_status ||
           `${consensusPct}% agreement across ${completedCount} specialists (${status}).`,
-        specialtyWeighting: [
-          { team: "Radiation Oncology", weight: 34, color: "#38BDF8" },
-          { team: "Medical Oncology", weight: 28, color: "#818CF8" },
-          { team: "Surgical Oncology", weight: 22, color: "#34D399" },
-          { team: "Diagnostics & Genetics", weight: 16, color: "#F472B6" },
-        ],
+        specialtyWeighting:
+          backendReport?.specialty_weighting?.length
+            ? backendReport.specialty_weighting.map((item, idx) => {
+                const palette = ["#38BDF8", "#818CF8", "#34D399", "#F472B6", "#A78BFA", "#FBBF24"];
+                return {
+                  team: item.team,
+                  weight: item.weight,
+                  color: item.color || palette[idx % palette.length],
+                  ...(item.rationale ? { rationale: item.rationale } : {}),
+                };
+              })
+            : [
+                { team: "Radiation Oncology", weight: 34, color: "#38BDF8" },
+                { team: "Medical Oncology", weight: 28, color: "#818CF8" },
+                { team: "Surgical Oncology", weight: 22, color: "#34D399" },
+                { team: "System, Evidence & Governance", weight: 16, color: "#FBBF24" },
+              ],
         participatingAgents: activeList.map((a) => ({
           id: a.id,
           name: a.displayName,
@@ -532,9 +552,24 @@ export function App() {
               for (const row of rrBody.results || []) {
                 stR[row.agent_id] = row.status === "stopped" ? "paused" : row.status;
                 if (row.result) {
-                  concR[row.agent_id] = row.result.provisional_conclusion;
-                  argR[row.agent_id] =
-                    `${row.result.provisional_conclusion}\n\n${row.result.response_to_other_perspectives}`.trim();
+                  const resObj = row.result as Record<string, unknown>;
+                  const chairPrimary =
+                    typeof resObj.primary_recommendation === "string"
+                      ? resObj.primary_recommendation
+                      : "";
+                  const chairConclusion =
+                    typeof resObj.chair_conclusion === "string"
+                      ? resObj.chair_conclusion
+                      : "";
+                  const chairSynthesis =
+                    typeof resObj.overall_educational_synthesis === "string"
+                      ? resObj.overall_educational_synthesis
+                      : "";
+                  const concl = row.result.provisional_conclusion || chairPrimary || chairConclusion;
+                  const resp =
+                    row.result.response_to_other_perspectives || chairSynthesis || "";
+                  concR[row.agent_id] = concl;
+                  argR[row.agent_id] = `${concl}${resp ? `\n\n${resp}` : ""}`.trim();
                 } else if (row.error_message) {
                   argR[row.agent_id] = `Error: ${row.error_message}`;
                 }

@@ -257,17 +257,30 @@ export const Page7Agents: React.FC<Page7AgentsProps> = ({
                   size={58}
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <input
-                    type="text"
-                    value={selectedAgent.displayName}
-                    onChange={(e) =>
-                      onUpdateAgent(selectedAgent.id, { displayName: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-bold dark:border-slate-700 dark:bg-slate-900"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={selectedAgent.displayName}
+                      disabled={!selectedAgent.isCustom || selectedAgent.roleProtected !== false}
+                      onChange={(e) =>
+                        onUpdateAgent(selectedAgent.id, { displayName: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-80 dark:border-slate-700 dark:bg-slate-900"
+                    />
+                    {(!selectedAgent.isCustom || selectedAgent.roleProtected !== false) && (
+                      <span
+                        title="Innate role title is protected"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        <Lock className="h-3 w-3" />
+                        Role Locked
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={selectedAgent.teamId}
+                      disabled={!selectedAgent.isCustom || selectedAgent.roleProtected !== false}
                       onChange={(e) => {
                         const teamId = e.target.value as TeamId;
                         onUpdateAgent(selectedAgent.id, {
@@ -275,7 +288,7 @@ export const Page7Agents: React.FC<Page7AgentsProps> = ({
                           specialty: TEAM_DEFINITIONS[teamId].label,
                         });
                       }}
-                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-80 dark:border-slate-700 dark:bg-slate-900"
                     >
                       {DEFAULT_TEAMS.map((tid) => (
                         <option key={tid} value={tid}>
@@ -449,7 +462,7 @@ export const Page7Agents: React.FC<Page7AgentsProps> = ({
         open={confirmAddOpen}
         variant="warning"
         title="Add Custom Agent (Not Recommended)"
-        message="Adding custom agents is not recommended and may alter balanced 49-role tumor board dynamics. Continue anyway?"
+        message="Adding custom agents is not recommended and may alter balanced 38-role tumor board dynamics. Continue anyway?"
         confirmLabel="Add Custom Agent"
         onCancel={() => setConfirmAddOpen(false)}
         onConfirm={() => {

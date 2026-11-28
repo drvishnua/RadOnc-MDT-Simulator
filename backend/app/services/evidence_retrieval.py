@@ -195,7 +195,7 @@ class EvidenceRetrievalEngine:
         }
 
     def get_role_domains(self, role_id: str) -> list[str]:
-        """Maps 45 specialist personas (RO, MO, SO, DS, PP, SG, SV) to canonical domains."""
+        """Maps the 38 site-agnostic MDT roles (RO, MO, SO, PP, SV, SG) to canonical domains."""
         clean_id = role_id.strip().upper()
         prefix = clean_id[:2]
 
@@ -208,17 +208,8 @@ class EvidenceRetrievalEngine:
         elif prefix == "SO":
             # Surgical Oncology: Resectability guidelines, Staging/anatomy, Organ preservation trials
             return ["guidelines", "staging_anatomy", "trials_systemic"]
-        elif clean_id == "DS-01":
-            # Radiologist: Staging & Anatomy, Contouring, Guidelines
-            return ["staging_anatomy", "guidelines"]
-        elif clean_id == "DS-02":
-            # Pathologist: Staging, Histology, Biomarkers, Guidelines
-            return ["staging_anatomy", "guidelines"]
-        elif clean_id == "DS-03":
-            # Molecular Pathologist & Geneticist: Biomarkers, Genomics, Systemic trials, General medicine, Organ tolerances
-            return ["staging_anatomy", "guidelines", "trials_systemic", "general_medicine", "organ_tolerances"]
         elif prefix == "PP":
-            # Patient Perspective Lenses: Guidelines, Organ tolerances, General medicine
+            # Patient Perspective Lenses (exempt from RCT citations; return QoL/general context only if queried)
             return ["guidelines", "organ_tolerances", "general_medicine"]
         elif clean_id == "SG-05":
             # Evidence Auditor: All literature domains
@@ -233,7 +224,7 @@ class EvidenceRetrievalEngine:
             # System, Evidence & Governance: Guidelines, General medicine, Trials
             return ["guidelines", "general_medicine", "trials_systemic"]
         elif prefix == "SV":
-            # Family, Social Care & Vulnerability: General medicine, Comorbidities, Guidelines
+            # Supportive, Palliative & Social Care
             return ["general_medicine", "guidelines"]
         else:
             return ["guidelines", "general_medicine"]
@@ -245,6 +236,13 @@ class EvidenceRetrievalEngine:
         limit: int = 3,
     ) -> list[RetrievedPassage]:
         """Retrieves precision-matched evidence passages for a specific role and clinical case."""
+        clean_id = role_id.strip().upper()
+        # Evidence-exempt perspective roles (PP-01..PP-04, SV-02) follow PERSPECTIVE_EXEMPT_RULE
+        from app.agents.catalog import AGENT_PROFILES
+        role_prof = next((p for p in AGENT_PROFILES if p.get("agent_id") == clean_id), None)
+        if role_prof and role_prof.get("evidence_exempt"):
+            return []
+
         facets = self.extract_case_facets(case)
         primary_site = facets["primary_site"]
         raw_site = facets["raw_primary_site"] or primary_site
@@ -254,7 +252,6 @@ class EvidenceRetrievalEngine:
 
         # Build prioritized clinical search terms based on role remit
         search_queries: list[str] = []
-        clean_id = role_id.strip().upper()
         clean_site = raw_site.replace("_", " ")
 
         if clean_id == "RO-02":
@@ -274,9 +271,6 @@ class EvidenceRetrievalEngine:
             search_queries.append(f"{clean_site} surgical resection margin guideline".strip())
             search_queries.append(f"{clean_site} organ preservation trial".strip())
             search_queries.append(f"{clean_site} {stage} staging resectability".strip())
-        elif clean_id in ("DS-01", "DS-02"):
-            search_queries.append(f"{clean_site} {histology} AJCC staging anatomy".strip())
-            search_queries.append(f"{clean_site} pathology radiology diagnostic guideline".strip())
         else:
             search_queries.append(f"{clean_site} {histology} clinical practice guideline".strip())
             search_queries.append(f"{clean_site} treatment toxicity comorbidity".strip())

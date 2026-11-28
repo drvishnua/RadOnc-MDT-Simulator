@@ -24,6 +24,11 @@ export type Agent = {
   communication_style?: string;
   key_evidence_sources?: string[];
   risk_appetite?: string;
+  resource_constrained?: boolean;
+  evidence_exempt?: boolean;
+  is_coordinator?: boolean;
+  role_protected?: boolean;
+  prompt_protected?: boolean;
 };
 
 export type ValidationResult = {
@@ -55,6 +60,8 @@ export type SyntheticCasePayload = {
   patient_goals: string[];
   social_context: string[];
   resource_context: string[];
+  available_resources?: string[];
+  unavailable_resources?: string[];
   known_unknowns: string[];
 };
 
@@ -314,6 +321,11 @@ export type FinalMDTReport = {
   consensus_status: string;
   chair_conclusion: string;
   overall_educational_synthesis: string;
+  primary_recommendation?: string;
+  clinical_rationale_synthesis?: string[];
+  specialty_weighting?: Array<{ team: string; weight: number; color: string; rationale?: string }>;
+  dissenting_alternative_views?: string[];
+  follow_up_plan_next_steps?: string[];
   consensus_points: string[];
   recorded_agreements?: string[];
   source_opinion_review_coverage?: string[];

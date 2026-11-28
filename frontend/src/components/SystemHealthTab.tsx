@@ -24,7 +24,7 @@ export function SystemHealthTab({
           </p>
         </div>
         <div className="hero-side">
-          <span className="hero-number">{agents.length || 49}</span>
+          <span className="hero-number">{agents.length || 38}</span>
           <span className="hero-number-label">configured perspectives</span>
           <div className="hero-divider" />
           <span className="hero-number">04</span>
@@ -53,9 +53,9 @@ export function SystemHealthTab({
         />
         <StatusCard
           label="Agent catalogue"
-          value={agents.length >= 45 ? `${agents.length} / ${agents.length} loaded` : agents.length + " loaded"}
+          value={agents.length >= 37 ? `${agents.length} / ${agents.length} loaded` : agents.length + " loaded"}
           detail="All configured roles are listed"
-          state={agents.length >= 45 ? "good" : "neutral"}
+          state={agents.length >= 37 ? "good" : "neutral"}
         />
       </section>
     </section>

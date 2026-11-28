@@ -189,6 +189,11 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({
                             className="h-full rounded-full"
                           />
                         </div>
+                        {"rationale" in w && typeof (w as { rationale?: string }).rationale === "string" && (w as { rationale?: string }).rationale && (
+                          <p className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                            {(w as { rationale?: string }).rationale}
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>

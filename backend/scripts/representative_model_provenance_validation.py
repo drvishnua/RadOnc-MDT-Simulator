@@ -597,12 +597,14 @@ def _persist_bounded_round_records(
                     json.dumps(fixture, ensure_ascii=False),
                     0.0,
                 )
+            from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
+
             saved_round1 = run_store.list_results(run_id)
             completed_r1_ids = {
                 row["agent_id"] for row in saved_round1
                 if row["status"] == "completed" and row.get("assessment")
             }
-            if completed_r1_ids != expected_ids or len(saved_round1) != len(AGENT_PROFILES):
+            if completed_r1_ids != expected_ids or len(saved_round1) != len(PARTICIPATING_AGENT_PROFILES):
                 raise RuntimeError(
                     "Temporary R1 fixture persistence did not retain exactly three "
                     "completed representative roles in the MDT run structure."

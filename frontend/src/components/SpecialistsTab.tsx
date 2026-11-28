@@ -20,10 +20,10 @@ export function SpecialistsTab({
           <p className="eyebrow">02 / MDT PERSPECTIVES</p>
           <h2>Agent directory</h2>
         </div>
-        <span className="count-chip">{agents.length || 49} ROLES</span>
+        <span className="count-chip">{agents.length || 38} ROLES</span>
       </div>
       <p className="panel-intro">
-        Every role participates across all 4 discussion rounds. Critical &amp; contrarian roles offer rigorous adversarial cross-examination.
+        37 participating roles opine across Rounds 1–3, while the MDT Coordinator (SG-07) synthesizes the final decision in Round 4.
       </p>
 
       <label className="filter-label">
@@ -35,7 +35,7 @@ export function SpecialistsTab({
 
       <div className="agent-list">
         {filteredAgents.map((agent) => {
-          const isContrarian = ["RO-10", "MO-09", "SO-09", "SG-09"].includes(agent.agent_id);
+          const isContrarian = ["RO-10", "MO-06", "SO-06", "SG-06"].includes(agent.agent_id);
           return (
             <article className={`agent-item ${isContrarian ? "agent-item-contrarian" : ""}`} key={agent.agent_id}>
               <div className="agent-header-row">

@@ -52,6 +52,8 @@ a = Analysis(
         "app.services.ollama",
         "app.services.online_guideline_procurement",
         "app.services.organ_constraints",
+        "app.services.output_guards",
+        "app.services.pre_mdt_staging_agent",
         "app.services.reference_catalogue",
         "app.services.run_store",
         "app.services.simulation_controller",

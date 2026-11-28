@@ -10,7 +10,7 @@ export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 export const FOCUSED_PANELS: Record<string, { label: string; icon: string; agentIds: string[] }> = {
   all: {
-    label: "All Perspectives (49 Roles)",
+    label: "All Perspectives (38 Roles)",
     icon: "🌐",
     agentIds: []
   },
@@ -20,40 +20,40 @@ export const FOCUSED_PANELS: Record<string, { label: string; icon: string; agent
     agentIds: ["RO-01", "RO-02", "RO-03", "RO-04", "RO-05", "RO-06", "RO-07", "RO-08", "RO-09", "RO-10"]
   },
   medonc: {
-    label: "Medical Oncology (MO-01 to MO-09)",
+    label: "Medical Oncology (MO-01 to MO-07)",
     icon: "💊",
-    agentIds: ["MO-01", "MO-02", "MO-03", "MO-04", "MO-05", "MO-06", "MO-07", "MO-08", "MO-09"]
+    agentIds: ["MO-01", "MO-02", "MO-03", "MO-04", "MO-05", "MO-06", "MO-07"]
   },
   surgical: {
-    label: "Surgical Oncology (SO-01 to SO-09)",
+    label: "Surgical Oncology (SO-01 to SO-08)",
     icon: "🔪",
-    agentIds: ["SO-01", "SO-02", "SO-03", "SO-04", "SO-05", "SO-06", "SO-07", "SO-08", "SO-09"]
+    agentIds: ["SO-01", "SO-02", "SO-03", "SO-04", "SO-05", "SO-06", "SO-07", "SO-08"]
   },
-  diagnostics: {
-    label: "Diagnostics & Pathology (DS-01 to DS-03)",
-    icon: "🔬",
-    agentIds: ["DS-01", "DS-02", "DS-03"]
+  patient: {
+    label: "Patient Perspective (PP-01 to PP-04)",
+    icon: "🧑",
+    agentIds: ["PP-01", "PP-02", "PP-03", "PP-04"]
   },
-  advocacy: {
-    label: "Patient & Social Context (PP / SV)",
+  supportive: {
+    label: "Supportive, Palliative & Social Care (SV-01 to SV-02)",
     icon: "🤝",
-    agentIds: ["PP-01", "PP-02", "PP-03", "PP-04", "PP-05", "PP-06", "SV-01", "SV-02", "SV-03"]
+    agentIds: ["SV-01", "SV-02"]
   },
   governance: {
-    label: "Physics, Governance & QA (SG-01 to SG-09)",
+    label: "System, Evidence & Governance (SG-01 to SG-07)",
     icon: "⚖️",
-    agentIds: ["SG-01", "SG-02", "SG-03", "SG-04", "SG-05", "SG-06", "SG-07", "SG-08", "SG-09"]
+    agentIds: ["SG-01", "SG-02", "SG-03", "SG-04", "SG-05", "SG-06", "SG-07"]
   },
   contrarian: {
     label: "Contrarian / Critical Skeptics",
     icon: "⚡",
-    agentIds: ["RO-10", "MO-09", "SO-09", "SG-09"]
+    agentIds: ["RO-10", "MO-06", "SO-06", "SG-06"]
   }
 };
 
 export const emptyForm = {
   patient_name: "",
-  scenario_title: "Head-and-neck oncology case",
+  scenario_title: "Multidisciplinary oncology case",
   case_summary: "",
   age_years: "",
   sex_at_birth: "",

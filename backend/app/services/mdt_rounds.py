@@ -8,7 +8,7 @@ import re
 import time
 from typing import Any
 
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, PARTICIPATING_AGENT_PROFILES
 from app.config import CIRCUIT_BREAKER_THRESHOLD, RADONC_AGENT_CONCURRENCY
 from app.schemas import SyntheticCase
 from app.services import run_store
@@ -36,7 +36,7 @@ def _format_error_message(exc: Exception, max_chars: int = 400) -> str:
 
 
 def _profile_map() -> dict[str, dict[str, str]]:
-    return {item["agent_id"]: item for item in AGENT_PROFILES}
+    return {item["agent_id"]: item for item in PARTICIPATING_AGENT_PROFILES}
 
 
 def _require_exact_completed_role_payloads(
@@ -170,7 +170,7 @@ def _select_peer_views(
         }
         grouped.setdefault(profile["category"], []).append(item)
 
-    categories = list(dict.fromkeys(p["category"] for p in AGENT_PROFILES))
+    categories = list(dict.fromkeys(p["category"] for p in PARTICIPATING_AGENT_PROFILES))
     current_category = current_profile["category"]
     if current_category in categories:
         current_index = categories.index(current_category)
@@ -460,7 +460,7 @@ async def run_mdt_round(
                             round1_rows,
                             round2_rows,
                             round3_rows,
-                            expected_role_ids={profile["agent_id"] for profile in AGENT_PROFILES},
+                            expected_role_ids={profile["agent_id"] for profile in PARTICIPATING_AGENT_PROFILES},
                         )
                         run_store.save_round_success(
                             run_id, 4, "SG-07", report.model_dump_json(),
@@ -482,10 +482,12 @@ async def run_mdt_round(
                     finally:
                         generation_telemetry_ctx.reset(token)
             else:
-                profiles_to_run = AGENT_PROFILES
+                profiles_to_run = PARTICIPATING_AGENT_PROFILES
                 if selected_agent_ids:
                     allowed_set = set(selected_agent_ids)
-                    profiles_to_run = [p for p in AGENT_PROFILES if p["agent_id"] in allowed_set]
+                    profiles_to_run = [
+                        p for p in PARTICIPATING_AGENT_PROFILES if p["agent_id"] in allowed_set
+                    ]
 
                 semaphore = asyncio.Semaphore(RADONC_AGENT_CONCURRENCY)
                 consecutive_infra_failures = 0

@@ -62,6 +62,7 @@ FAMILY_CAREGIVER_CONTEXT: Final[str] = "family_caregiver_context"
 PATIENT_PREFERENCES: Final[str] = "patient_preferences"
 PATIENT_WILLINGNESS: Final[str] = "patient_willingness"
 PATIENT_CONSENT_STATUS: Final[str] = "patient_consent_status"
+UNAVAILABLE_RESOURCES: Final[str] = "unavailable_resources"
 
 # Short, stable aliases for common clinical concepts. These are field aliases,
 # not permission to infer a patient-specific value.
@@ -195,6 +196,7 @@ _ADDITIONAL_DEFINITIONS = (
     ClinicalFieldDefinition(PATIENT_PREFERENCES, "Patient preferences", "string_list", "Patient-stated preferences; distinguish recorded statements from clinician interpretation."),
     ClinicalFieldDefinition(PATIENT_WILLINGNESS, "Patient willingness", "string", "Explicitly recorded willingness or refusal; never infer consent or willingness."),
     ClinicalFieldDefinition(PATIENT_CONSENT_STATUS, "Patient consent status", "enum", "Explicit consent status for the described educational scenario; not a proxy for treatment consent.", allowed_values=("NOT_ASKED", "PENDING", "GIVEN", "DECLINED", "WITHDRAWN")),
+    ClinicalFieldDefinition(UNAVAILABLE_RESOURCES, "Unavailable resources", "string_list", "Reported unavailable local facilities, modalities, or drugs for resource-constrained triage."),
 )
 
 # Units and validation rule identifiers are metadata, not clinical thresholds.

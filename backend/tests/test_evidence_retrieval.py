@@ -134,9 +134,9 @@ def test_facet_extraction_prevents_substring_collision() -> None:
 
 
 def test_45_persona_domain_routing_covers_all_catalog_roles() -> None:
-    """Ensure all 45 specialist personas are mapped to clinical domain partitions."""
+    """Ensure all 38 catalog roles route deterministically (with empty domains for evidence-exempt roles)."""
     engine = EvidenceRetrievalEngine(indexer=MedicalLibraryIndexer(library_dir=".", db_path=":memory:"))
-    assert len(AGENT_PROFILES) == 49
+    assert len(AGENT_PROFILES) == 38
 
     valid_domains = set(DOMAIN_PARTITIONS)
 
@@ -159,16 +159,6 @@ def test_45_persona_domain_routing_covers_all_catalog_roles() -> None:
         elif category == "surgical_oncology":
             assert "guidelines" in domains
             assert "staging_anatomy" in domains
-        elif role_id == "DS-01":
-            assert "staging_anatomy" in domains
-        elif role_id == "DS-02":
-            assert "staging_anatomy" in domains
-        elif role_id == "DS-03":
-            assert "general_medicine" in domains
-            assert "organ_tolerances" in domains
-        elif category == "patient_perspective":
-            assert "guidelines" in domains
-            assert "organ_tolerances" in domains
         elif role_id == "SG-05":
             # Evidence auditor must cover all domains
             assert len(domains) == len(DOMAIN_PARTITIONS)

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, PARTICIPATING_AGENT_PROFILES
 from app.config import CIRCUIT_BREAKER_THRESHOLD, RADONC_AGENT_CONCURRENCY
 from app.schemas import SyntheticCase
 from app.services import run_store
@@ -79,10 +79,12 @@ async def run_independent_assessments(
                 for item in run_store.list_results(run_id)
             }
 
-            profiles_to_run = AGENT_PROFILES
+            profiles_to_run = PARTICIPATING_AGENT_PROFILES
             if selected_agent_ids:
                 allowed_set = set(selected_agent_ids)
-                profiles_to_run = [p for p in AGENT_PROFILES if p["agent_id"] in allowed_set]
+                profiles_to_run = [
+                    p for p in PARTICIPATING_AGENT_PROFILES if p["agent_id"] in allowed_set
+                ]
 
             semaphore = asyncio.Semaphore(RADONC_AGENT_CONCURRENCY)
             consecutive_infra_failures = 0
@@ -172,7 +174,9 @@ async def run_independent_assessments(
                     run_store.mark_run_finished(run_id)
                 else:
                     run_data = run_store.get_run(run_id)
-                    if run_data.get("finished_count", 0) >= run_data.get("total_agents", 49):
+                    if run_data.get("finished_count", 0) >= run_data.get(
+                        "total_agents", len(PARTICIPATING_AGENT_PROFILES)
+                    ):
                         run_store.mark_run_finished(run_id)
 
             # Run deterministic post-round quality gates (U05-U08) for Round 1.

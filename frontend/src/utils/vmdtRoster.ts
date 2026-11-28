@@ -32,21 +32,21 @@ export const TEAM_DEFINITIONS: Record<TeamId, TeamDefinition> = {
     accentLight: "#059669",
     backendCategories: ["surgical_oncology"],
   },
-  diagnostics_pathology: {
-    id: "diagnostics_pathology",
-    label: "Diagnostics & Pathology",
-    shortLabel: "Diagnostics & Pathology",
-    accentDark: "#2DD4BF",
-    accentLight: "#0D9488",
-    backendCategories: ["diagnostics_pathology"],
-  },
   patient_perspective: {
     id: "patient_perspective",
-    label: "Patient Perspective Lenses",
+    label: "Patient Perspective",
     shortLabel: "Patient Perspective",
     accentDark: "#F472B6",
     accentLight: "#DB2777",
     backendCategories: ["patient_perspective"],
+  },
+  supportive_palliative_social: {
+    id: "supportive_palliative_social",
+    label: "Supportive, Palliative & Social Care",
+    shortLabel: "Supportive & Social Care",
+    accentDark: "#A78BFA",
+    accentLight: "#7C3AED",
+    backendCategories: ["supportive_palliative_social"],
   },
   system_governance: {
     id: "system_governance",
@@ -56,17 +56,9 @@ export const TEAM_DEFINITIONS: Record<TeamId, TeamDefinition> = {
     accentLight: "#D97706",
     backendCategories: ["system_governance"],
   },
-  family_social_vulnerability: {
-    id: "family_social_vulnerability",
-    label: "Family, Social Care & Vulnerability",
-    shortLabel: "Family & Social Care",
-    accentDark: "#A78BFA",
-    accentLight: "#7C3AED",
-    backendCategories: ["family_social_vulnerability"],
-  },
 };
 
-const SCRUB_PALETTE = ["#38BDF8", "#10B981", "#818CF8", "#2DD4BF", "#F472B6", "#FBBF24", "#A78BFA"];
+const SCRUB_PALETTE = ["#38BDF8", "#10B981", "#818CF8", "#F472B6", "#A78BFA", "#FBBF24"];
 const PROPS: Array<"tablet" | "clipboard" | "stethoscope" | "none"> = [
   "tablet",
   "clipboard",
@@ -81,10 +73,9 @@ function resolveTeamForAgent(agent: Agent): TeamId {
   if (id.startsWith("RO-")) return "radiation_oncology";
   if (id.startsWith("MO-")) return "medical_oncology";
   if (id.startsWith("SO-")) return "surgical_oncology";
-  if (id.startsWith("DS-")) return "diagnostics_pathology";
   if (id.startsWith("PP-")) return "patient_perspective";
-  if (id.startsWith("SG-")) return "system_governance";
-  return "family_social_vulnerability";
+  if (id.startsWith("SV-")) return "supportive_palliative_social";
+  return "system_governance";
 }
 
 function hashId(input: string): number {
@@ -96,22 +87,17 @@ function hashId(input: string): number {
 }
 
 const FALLBACK_BACKEND_AGENTS: Agent[] = [
-  { agent_id: "RO-01", category: "radiation_oncology", category_label: "Radiation Oncology", name: "Guideline-focused Radiation Oncologist", mandate: "Evaluates case through published society guidelines (ASTRO, ESTRO, NCCN, AROI, JASTRO, ABS)." },
-  { agent_id: "RO-02", category: "radiation_oncology", category_label: "Radiation Oncology", name: "Conservative & Time-Tested Radiation Oncologist", mandate: "Favors proven conventional fractionation and questions unproven high-tech dose extremes." },
-  { agent_id: "RO-03", category: "radiation_oncology", category_label: "Radiation Oncology", name: "Aggressive Local Control Radiation Oncologist", mandate: "Evaluates conformal dose escalation and local control tradeoffs." },
-  { agent_id: "MO-01", category: "medical_oncology", category_label: "Medical Oncology", name: "High-Dose Cisplatin & Guideline Purist", mandate: "Defends standard-of-care systemic regimens and organ-clearance criteria." },
-  { agent_id: "MO-02", category: "medical_oncology", category_label: "Medical Oncology", name: "Pragmatic Weekly-Dosing Medical Oncologist", mandate: "Balances outpatient tolerability and treatment completion." },
-  { agent_id: "SO-01", category: "surgical_oncology", category_label: "Surgical Oncology", name: "Guideline-Focused Surgical Oncologist", mandate: "Evaluates resectability, R0 margins, and selective nodal dissection." },
-  { agent_id: "SO-02", category: "surgical_oncology", category_label: "Surgical Oncology", name: "Transoral & Minimally Invasive Surgeon", mandate: "Assesses robotic/minimally invasive resection vs primary RT tradeoffs." },
-  { agent_id: "DS-01", category: "diagnostics_pathology", category_label: "Diagnostics & Pathology", name: "Histopathologist", mandate: "Confirms histologic subtype, margins, Ki-67, HER2, ER/PR, and p16." },
-  { agent_id: "DS-02", category: "diagnostics_pathology", category_label: "Diagnostics & Pathology", name: "Onco-Radiologist", mandate: "Verifies anatomical invasion, nodal ENE, and staging imaging adequacy." },
-  { agent_id: "DS-03", category: "diagnostics_pathology", category_label: "Diagnostics & Pathology", name: "Molecular & Biomarker Pathologist", mandate: "Audits predictive biomarkers and molecular assay turnaround." },
-  { agent_id: "PP-01", category: "patient_perspective", category_label: "Patient Perspective Lenses", name: "Quality-of-Life & Functional Preservation Lens", mandate: "Centers swallowing, speech, cosmesis, and daily independence." },
-  { agent_id: "PP-02", category: "patient_perspective", category_label: "Patient Perspective Lenses", name: "Treatment Burden & Adherence Lens", mandate: "Evaluates travel frequency, caregiver support, and schedule feasibility." },
-  { agent_id: "SG-01", category: "system_governance", category_label: "System, Evidence & Governance", name: "Medical Physics & Dosimetry Lead", mandate: "Audits OAR constraints, machine QA, and delivery feasibility." },
-  { agent_id: "SG-07", category: "system_governance", category_label: "System, Evidence & Governance", name: "Resource & Health Equity Auditor", mandate: "Flags drug/technology access barriers and out-of-pocket burden." },
-  { agent_id: "SV-01", category: "family_social_vulnerability", category_label: "Family, Social Care & Vulnerability", name: "Family & Caregiver Support Specialist", mandate: "Evaluates caregiver capacity, transport, and home support." },
-  { agent_id: "SV-02", category: "family_social_vulnerability", category_label: "Family, Social Care & Vulnerability", name: "Psychosocial & Financial Vulnerability Advocate", mandate: "Flags financial toxicity and psychosocial distress." },
+  { agent_id: "RO-01", category: "radiation_oncology", category_label: "Radiation Oncology", name: "Guideline-Focused Radiation Oncologist", mandate: "Evaluates case through multi-society consensus guidelines (NCCN, ASTRO, ESTRO, AROI, FARO, JASTRO, ABS).", resource_constrained: false, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "RO-04", category: "radiation_oncology", category_label: "Radiation Oncology", name: "Resource-Constrained Radiation Oncologist", mandate: "Maps RT delivery to institute equipment, QA bandwidth, and resource-stratified guidelines.", resource_constrained: true, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "MO-01", category: "medical_oncology", category_label: "Medical Oncology", name: "Guideline & Standard-of-Care Medical Oncologist", mandate: "Defends standard-of-care systemic therapy protocols and dose-intensity criteria.", resource_constrained: false, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "MO-02", category: "medical_oncology", category_label: "Medical Oncology", name: "Resource-Constrained Medical Oncologist", mandate: "Audits systemic drug formulary availability, infusion capacity, and external referral triggers.", resource_constrained: true, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SO-01", category: "surgical_oncology", category_label: "Surgical Oncology", name: "Guideline-Focused Surgical Oncologist", mandate: "Evaluates resectability, R0 margins, and guideline-concordant staging surgery.", resource_constrained: false, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SO-02", category: "surgical_oncology", category_label: "Surgical Oncology", name: "Resource-Constrained Surgeon", mandate: "Maps operative complexity to OR, ICU, frozen-section, and reconstructive capacity.", resource_constrained: true, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "PP-01", category: "patient_perspective", category_label: "Patient Perspective", name: "Organ, Function & Quality-of-Life Advocate", mandate: "Centers functional preservation, swallowing/voice/continence, and lived QoL.", resource_constrained: false, evidence_exempt: true, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SV-01", category: "supportive_palliative_social", category_label: "Supportive, Palliative & Social Care", name: "Palliative Care, Symptom & Supportive Care Specialist", mandate: "Integrates early supportive/palliative care alongside curative or palliative plans.", resource_constrained: false, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SV-02", category: "supportive_palliative_social", category_label: "Supportive, Palliative & Social Care", name: "Medical Social Worker & Financial/Caregiver Navigator", mandate: "Addresses financial toxicity, travel burden, and caregiver support.", resource_constrained: false, evidence_exempt: true, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SG-01", category: "system_governance", category_label: "System, Evidence & Governance", name: "Medical Physics, Radiation Safety & Dosimetry Specialist", mandate: "Audits delivery physics, OAR tolerances, and machine QA.", resource_constrained: false, evidence_exempt: false, is_coordinator: false, role_protected: true, prompt_protected: true },
+  { agent_id: "SG-07", category: "system_governance", category_label: "System, Evidence & Governance", name: "MDT Coordinator & Chair Consensus Synthesizer", mandate: "Synthesizes all 37 active agents across Rounds 1–3 into the final structured Chair decision.", resource_constrained: false, evidence_exempt: false, is_coordinator: true, role_protected: true, prompt_protected: true },
 ];
 
 export function mapBackendAgentsToVmdtConfigs(
@@ -124,12 +110,15 @@ export function mapBackendAgentsToVmdtConfigs(
   return source.map((agent) => {
     const teamId = resolveTeamForAgent(agent);
     const seed = hashId(agent.agent_id);
-    const combinedText = `${agent.mandate} ${agent.clinical_philosophy || ""}`.toLowerCase();
     const isResourceConstrained =
-      ["RO-03", "RO-04", "RO-05", "MO-01", "MO-04", "MO-05", "SO-02", "DS-02", "SG-01", "SG-07"].includes(
-        agent.agent_id,
-      ) ||
-      /imrt|proton|cyberknife|cisplatin|pet|ngs|resource|facility|genomic|robotic/.test(combinedText);
+      typeof agent.resource_constrained === "boolean"
+        ? agent.resource_constrained
+        : ["RO-04", "MO-02", "SO-02"].includes(agent.agent_id);
+    const isEvidenceExempt = Boolean(agent.evidence_exempt);
+    const isCoordinator =
+      typeof agent.is_coordinator === "boolean"
+        ? agent.is_coordinator
+        : agent.agent_id === "SG-07";
 
     return {
       id: agent.agent_id,
@@ -145,6 +134,10 @@ export function mapBackendAgentsToVmdtConfigs(
         "Guideline-grounded multidisciplinary specialist",
       active: true,
       resourceConstrained: isResourceConstrained,
+      evidenceExempt: isEvidenceExempt,
+      isCoordinator,
+      roleProtected: agent.role_protected ?? true,
+      promptProtected: agent.prompt_protected ?? true,
       availableResources: isResourceConstrained ? [...availableFacilities] : [],
       unavailableResources: isResourceConstrained ? [...unavailableFacilities] : [],
       model: defaultModel,
@@ -168,7 +161,7 @@ export function buildDefaultAuditFindings(
     findings.push({
       id: "audit-pathology-summary",
       severity: "critical",
-      specialty: "Diagnostics & Pathology",
+      specialty: "System, Evidence & Governance",
       fieldKey: "pathology_summary",
       domain: "pathology",
       title: "Histopathology, receptor / biomarker panel, or Ki-67 status missing",
@@ -196,12 +189,12 @@ export function buildDefaultAuditFindings(
     findings.push({
       id: "audit-imaging-summary",
       severity: "critical",
-      specialty: "Diagnostics & Pathology",
+      specialty: "Radiation Oncology",
       fieldKey: "imaging_summary",
       domain: "imaging",
       title: "Cross-sectional staging imaging (CT / MRI / PET-CT) not documented",
       description:
-        "Document primary extent, nodal size/level/ENE, and distant metastasis workup so STG-00 and Radiology can validate nodal status.",
+        "Document primary extent, nodal size/level/ENE, and distant metastasis workup so STG-00 and the board can validate nodal status.",
       placeholder: "Enter CECT / MRI / PET-CT findings and nodal status...",
     });
   }
@@ -281,7 +274,7 @@ export const SEED_ARCHIVED_CASES: ArchivedCase[] = [
       "Neoadjuvant AC-T chemotherapy followed by breast-conserving surgery, sentinel lymph node biopsy / axillary evaluation, and adjuvant whole-breast hypofractionated radiotherapy with tumor bed boost.",
     clinicalRationale: [
       "Receptor profile (ER+/PR+/HER2-) and nodal burden favor downstaging with neoadjuvant systemic therapy to optimize breast conservation.",
-      "Diagnostics & Pathology confirmed unifocal disease amenable to hypofractionated WBI (40 Gy / 15 fractions + sequential boost) following margin-negative resection.",
+      "Biopsy and imaging review confirmed unifocal disease amenable to hypofractionated WBI (40 Gy / 15 fractions + sequential boost) following margin-negative resection.",
       "NCCN and ESTRO guidelines support endocrine maintenance post-radiotherapy for durable locoregional and distant control.",
     ],
     followUpPlan: [
@@ -300,13 +293,13 @@ export const SEED_ARCHIVED_CASES: ArchivedCase[] = [
       { team: "Medical Oncology", weight: 35, color: "#818CF8" },
       { team: "Radiation Oncology", weight: 30, color: "#38BDF8" },
       { team: "Surgical Oncology", weight: 20, color: "#34D399" },
-      { team: "Diagnostics & Pathology", weight: 15, color: "#2DD4BF" },
+      { team: "System, Evidence & Governance", weight: 15, color: "#FBBF24" },
     ],
     participatingAgents: [
-      { id: "MO-01", name: "MO-01 • High-Dose Cisplatin & Guideline Purist", specialty: "Medical Oncology", position: "supports", conclusion: "Endorses neoadjuvant ddAC-T prior to breast conservation.", status: "completed" },
-      { id: "RO-01", name: "RO-01 • Guideline-focused Radiation Oncologist", specialty: "Radiation Oncology", position: "supports", conclusion: "Recommends DIBH hypofractionated WBI 40.05 Gy / 15 fx.", status: "completed" },
+      { id: "MO-01", name: "MO-01 • Guideline & Standard-of-Care Medical Oncologist", specialty: "Medical Oncology", position: "supports", conclusion: "Endorses neoadjuvant ddAC-T prior to breast conservation.", status: "completed" },
+      { id: "RO-01", name: "RO-01 • Guideline-Focused Radiation Oncologist", specialty: "Radiation Oncology", position: "supports", conclusion: "Recommends DIBH hypofractionated WBI 40.05 Gy / 15 fx.", status: "completed" },
       { id: "SO-01", name: "SO-01 • Guideline-Focused Surgical Oncologist", specialty: "Surgical Oncology", position: "conditional", conclusion: "Supports BCS + SLNB conditional on post-NAT MRI response.", status: "completed" },
-      { id: "DS-01", name: "DS-01 • Histopathologist", specialty: "Diagnostics & Pathology", position: "supports", conclusion: "ER+/PR+/HER2- Grade 2 confirmed; Ki-67 28%.", status: "completed" },
+      { id: "SG-05", name: "SG-05 • Evidence Methodologist, Clinical Trialist & Literature Auditor", specialty: "System, Evidence & Governance", position: "supports", conclusion: "Confirms START-B and NSABP B-18 level-1 evidence alignment.", status: "completed" },
     ],
     caseSnapshot: {
       scenario_title: "Left Breast Invasive Ductal Carcinoma — Stage IIB",
@@ -340,7 +333,7 @@ export const SEED_ARCHIVED_CASES: ArchivedCase[] = [
       "MGMT promoter methylation status remains pending for elderly/borderline temozolomide benefit stratification.",
     ],
     followUpPlan: [
-      "Expedite MGMT methylation & IDH/1p19q molecular report from Diagnostics & Pathology.",
+      "Expedite MGMT methylation & IDH/1p19q molecular pathology report.",
       "Re-run simulation once molecular report arrives before locking concurrent TMZ.",
     ],
     dissentingViews: [
@@ -354,12 +347,12 @@ export const SEED_ARCHIVED_CASES: ArchivedCase[] = [
       { team: "Radiation Oncology", weight: 35, color: "#38BDF8" },
       { team: "Medical Oncology", weight: 30, color: "#818CF8" },
       { team: "Surgical Oncology", weight: 20, color: "#34D399" },
-      { team: "Diagnostics & Pathology", weight: 15, color: "#2DD4BF" },
+      { team: "System, Evidence & Governance", weight: 15, color: "#FBBF24" },
     ],
     participatingAgents: [
-      { id: "RO-01", name: "RO-01 • Guideline-focused Radiation Oncologist", specialty: "Radiation Oncology", position: "supports", conclusion: "Stupp 60 Gy/30 fx with tight brainstem/chiasm sparing.", status: "completed" },
-      { id: "MO-03", name: "MO-03 • Geriatric & Organ-Reserve Oncologist", specialty: "Medical Oncology", position: "conditional", conclusion: "TMZ conditional on MGMT methylation result.", status: "completed" },
-      { id: "DS-01", name: "DS-01 • Histopathologist", specialty: "Diagnostics & Pathology", position: "insufficient_information", conclusion: "MGMT assay pending.", status: "paused" },
+      { id: "RO-01", name: "RO-01 • Guideline-Focused Radiation Oncologist", specialty: "Radiation Oncology", position: "supports", conclusion: "Stupp 60 Gy/30 fx with tight brainstem/chiasm sparing.", status: "completed" },
+      { id: "MO-03", name: "MO-03 • Organ-Reserve, Elderly & Comorbidity Medical Oncologist", specialty: "Medical Oncology", position: "conditional", conclusion: "TMZ conditional on MGMT methylation result.", status: "completed" },
+      { id: "SG-01", name: "SG-01 • Medical Physics, Radiation Safety & Dosimetry Specialist", specialty: "System, Evidence & Governance", position: "conditional", conclusion: "Chiasm/brainstem OAR constraints verified pending TMZ decision.", status: "completed" },
     ],
     caseSnapshot: {
       scenario_title: "Right Temporal Glioblastoma, IDH-wildtype",
@@ -404,11 +397,11 @@ export const SEED_ARCHIVED_CASES: ArchivedCase[] = [
       { team: "Radiation Oncology", weight: 32, color: "#38BDF8" },
       { team: "Surgical Oncology", weight: 28, color: "#34D399" },
       { team: "Medical Oncology", weight: 25, color: "#818CF8" },
-      { team: "Diagnostics & Pathology", weight: 15, color: "#2DD4BF" },
+      { team: "Patient Perspective", weight: 15, color: "#F472B6" },
     ],
     participatingAgents: [
       { id: "RO-02", name: "RO-02 • Conservative & Time-Tested Radiation Oncologist", specialty: "Radiation Oncology", position: "supports", conclusion: "Long-course CRT 50.4 Gy preferred for CRM protection.", status: "completed" },
-      { id: "MO-01", name: "MO-01 • High-Dose Cisplatin & Guideline Purist", specialty: "Medical Oncology", position: "supports", conclusion: "Consolidation TNT improves distant control.", status: "completed" },
+      { id: "MO-01", name: "MO-01 • Guideline & Standard-of-Care Medical Oncologist", specialty: "Medical Oncology", position: "supports", conclusion: "Consolidation TNT improves distant control.", status: "completed" },
       { id: "SO-01", name: "SO-01 • Guideline-Focused Surgical Oncologist", specialty: "Surgical Oncology", position: "supports", conclusion: "Plan TME or watch-and-wait contingent on MRI.", status: "completed" },
     ],
     caseSnapshot: {

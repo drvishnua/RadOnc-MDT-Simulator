@@ -15,7 +15,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, COORDINATOR_PROFILE, PARTICIPATING_AGENT_PROFILES
 from app.clinical_fields import CLINICAL_FIELD_REGISTRY_VERSION, require_supported_registry_version
 from app.config import RADONC_DATA_DIR, RADONC_LEGACY_DB_PATH
 from app.schemas import SyntheticCase
@@ -577,7 +577,7 @@ def create_run(case: SyntheticCase, *, patient_id: str | None = None,
              patient_id, case_version_id, case_version_number, created_at, updated_at, clinical_field_registry_version)
             VALUES (?, ?, 'queued', ?, NULL, ?, ?, ?, ?, ?, ?)
             """,
-            (run_id, case_json, len(AGENT_PROFILES), patient_id, case_version_id,
+            (run_id, case_json, len(PARTICIPATING_AGENT_PROFILES), patient_id, case_version_id,
              case_version_number, now, now, clinical_field_registry_version),
         )
         db.executemany(
@@ -588,7 +588,7 @@ def create_run(case: SyntheticCase, *, patient_id: str | None = None,
             """,
             [
                 (run_id, p["agent_id"], p["name"], p["category_label"])
-                for p in AGENT_PROFILES
+                for p in PARTICIPATING_AGENT_PROFILES
             ],
         )
     return get_run(run_id)
@@ -1010,9 +1010,9 @@ def create_round_job(run_id: str, round_number: int) -> dict[str, Any]:
     if round_number == 2:
         first = get_run(run_id)
         if first["completed_count"] != first["total_agents"] or first["failed_count"]:
-            raise ValueError("Round 1 must have all 45 successful independent assessments.")
-        total = len(AGENT_PROFILES)
-        profiles = AGENT_PROFILES
+            raise ValueError(f"Round 1 must have all {first['total_agents']} successful independent assessments.")
+        total = len(PARTICIPATING_AGENT_PROFILES)
+        profiles = PARTICIPATING_AGENT_PROFILES
     elif round_number == 3:
         try:
             previous = get_round_summary(run_id, 2)
@@ -1020,8 +1020,8 @@ def create_round_job(run_id: str, round_number: int) -> dict[str, Any]:
             raise ValueError("Round 2 must be completed before Round 3.") from exc
         if previous["status"] != "completed":
             raise ValueError("Round 2 must be completed before Round 3.")
-        total = len(AGENT_PROFILES)
-        profiles = AGENT_PROFILES
+        total = len(PARTICIPATING_AGENT_PROFILES)
+        profiles = PARTICIPATING_AGENT_PROFILES
     else:
         try:
             previous = get_round_summary(run_id, 3)
@@ -1030,7 +1030,7 @@ def create_round_job(run_id: str, round_number: int) -> dict[str, Any]:
         if previous["status"] != "completed":
             raise ValueError("Round 3 must be completed before Round 4.")
         total = 1
-        chair = next(p for p in AGENT_PROFILES if p["agent_id"] == "SG-07")
+        chair = COORDINATOR_PROFILE
         profiles = [{**chair, "category_label": "Final MDT report"}]
 
     now = _now()

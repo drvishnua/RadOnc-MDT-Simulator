@@ -260,6 +260,11 @@ class FinalReportDraft(StrictModel):
     governance_and_safeguarding_considerations: list[str] = Field(default_factory=list, max_length=15)
     evidence_limitations: list[str] = Field(default_factory=list, max_length=15)
     chair_reflection: str = Field(min_length=30, max_length=1800)
+    primary_recommendation: str = Field(default="", max_length=2500)
+    clinical_rationale_synthesis: str = Field(default="", max_length=4000)
+    specialty_weighting: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    dissenting_alternative_views: list[str] = Field(default_factory=list, max_length=20)
+    follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
 
 
 class FinalMDTReport(StrictModel):
@@ -282,6 +287,11 @@ class FinalMDTReport(StrictModel):
     governance_and_safeguarding_considerations: list[str]
     evidence_limitations: list[str]
     chair_reflection: str
+    primary_recommendation: str = Field(default="", max_length=2500)
+    clinical_rationale_synthesis: str = Field(default="", max_length=4000)
+    specialty_weighting: list[dict[str, Any]] = Field(default_factory=list, max_length=12)
+    dissenting_alternative_views: list[str] = Field(default_factory=list, max_length=20)
+    follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
     case_data_integrity_flags: list[str] = Field(default_factory=list, max_length=20)
     evidence_retrieval_connected: bool = True
     safety_boundary: Literal["educational_simulation_only"] = "educational_simulation_only"

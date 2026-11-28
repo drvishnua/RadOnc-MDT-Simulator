@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 import re
 
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, PARTICIPATING_AGENT_PROFILES
 from app.round_schemas import FinalMDTReport
 from app.schemas import SyntheticCase
 from app.services.case_integrity import (
@@ -46,7 +46,7 @@ def _entries(rows: list[dict], field: str) -> list[tuple[dict, dict]]:
         if row.get("status") == "completed" and isinstance(row.get(field), dict)
     ]
 
-EXPECTED_MDT_ROLE_COUNT = 45
+EXPECTED_MDT_ROLE_COUNT = len(PARTICIPATING_AGENT_PROFILES)
 
 
 def _round_completion_disclosures(
@@ -626,7 +626,7 @@ def build_source_opinion_review_coverage(
 
     return coverage, _unique(
         [*summarized_integrity, *remaining_integrity],
-        45,
+        EXPECTED_MDT_ROLE_COUNT,
     )
 
 
@@ -817,13 +817,13 @@ def _minority_history(
         challenge_text = (" Challenges: " + "; ".join(record["challenges"]) + ".") if record.get("challenges") else ""
         priority = 0 if qualified_minority else 1
         output.append((priority, f"{agent_id} — {record['name']}: " + transition + "; ".join(record["events"]) + challenge_text))
-    return [item for _, item in sorted(output)][:45]
+    return [item for _, item in sorted(output)][:EXPECTED_MDT_ROLE_COUNT]
 
 
 def _merge_minority_views(
     history: list[str],
     existing: list[str],
-    limit: int = 45,
+    limit: int = EXPECTED_MDT_ROLE_COUNT,
 ) -> list[str]:
     """Prefer complete source-derived round histories and retain unmatched Chair entries."""
     agent_pattern = re.compile(r"^([A-Z]{2}-[0-9]{2})\s+—")
@@ -979,7 +979,7 @@ def build_source_opinion_position_summary(
         )
 
     return _unique(summary, SECTION_LIMITS["source_opinion_position_summary"]), _unique(
-        integrity, 45
+        integrity, EXPECTED_MDT_ROLE_COUNT
     )
 
 

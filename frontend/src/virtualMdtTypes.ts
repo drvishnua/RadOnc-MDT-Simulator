@@ -6,10 +6,9 @@ export type TeamId =
   | 'radiation_oncology'
   | 'medical_oncology'
   | 'surgical_oncology'
-  | 'diagnostics_pathology'
   | 'patient_perspective'
-  | 'system_governance'
-  | 'family_social_vulnerability';
+  | 'supportive_palliative_social'
+  | 'system_governance';
 
 export interface TeamDefinition {
   id: TeamId;
@@ -33,6 +32,10 @@ export interface VmdtAgentConfig {
   personalitySummary: string;
   active: boolean;
   resourceConstrained: boolean;
+  evidenceExempt?: boolean;
+  isCoordinator?: boolean;
+  roleProtected?: boolean;
+  promptProtected?: boolean;
   availableResources: string[];
   unavailableResources: string[];
   model: string;
@@ -116,10 +119,9 @@ export const DEFAULT_TEAMS: TeamId[] = [
   'radiation_oncology',
   'medical_oncology',
   'surgical_oncology',
-  'diagnostics_pathology',
   'patient_perspective',
+  'supportive_palliative_social',
   'system_governance',
-  'family_social_vulnerability',
 ];
 
 export const RESOURCE_CATALOG: string[] = [

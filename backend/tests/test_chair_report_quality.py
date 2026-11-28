@@ -437,11 +437,15 @@ def test_minority_history_merges_earlier_roles_with_existing_round_three_minorit
 
 
 def test_minority_history_retains_all_groups_when_round_three_modal_is_tied():
+    from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
+
+    total_roles = len(PARTICIPATING_AGENT_PROFILES)
+    half = (total_roles - 1) // 2
     case = SyntheticCase(
         scenario_title="Synthetic tied Round-3 completeness test",
         case_summary="Fictional case for validating balanced position-history preservation.",
     )
-    positions = ["supports"] * 22 + ["opposes"] * 22 + ["insufficient_information"]
+    positions = ["supports"] * half + ["opposes"] * half + ["insufficient_information"]
     round1 = _rows("assessment", positions, unknowns=False)
     round2 = _rows("result", positions, unknowns=False)
     round3 = _rows("result", positions, unknowns=False)
@@ -457,7 +461,7 @@ def test_minority_history_retains_all_groups_when_round_three_modal_is_tied():
     }
     visible_history = " ".join(report.minority_and_dissenting_views)
     assert all(agent_id in visible_history for agent_id in expected_roles)
-    assert "RO-45" not in visible_history
+    assert f"RO-{total_roles:02d}" not in visible_history
     assert "no unique modal label" in " ".join(report.unresolved_disagreements).casefold()
 
 
@@ -1229,13 +1233,17 @@ def test_completion_disclosure_names_absent_configured_ids_without_conflating_fa
 
 
 def test_final_chair_discloses_failed_and_absent_role_inputs_without_counting_them():
+    from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
+
+    total_roles = len(PARTICIPATING_AGENT_PROFILES)
+    completed_roles = total_roles - 1
     case = SyntheticCase(
         scenario_title="Chair missing-agent disclosure regression",
         case_summary="Fictional incomplete case for deterministic completion accounting.",
     )
-    round1 = _rows("assessment", ["insufficient_information"] * 45)
-    round2 = _rows("result", ["insufficient_information"] * 45)
-    round3 = _rows("result", ["insufficient_information"] * 45)
+    round1 = _rows("assessment", ["insufficient_information"] * total_roles)
+    round2 = _rows("result", ["insufficient_information"] * total_roles)
+    round3 = _rows("result", ["insufficient_information"] * total_roles)
     round2[4]["status"] = "failed"
     round2[4]["error_message"] = "Synthetic agent failure."
     round3.pop()
@@ -1248,14 +1256,14 @@ def test_final_chair_discloses_failed_and_absent_role_inputs_without_counting_th
 
     assert "Round 2: 1 distinct role(s) have no usable completed result contribution" in unresolved
     assert "RO-05" in unresolved
-    assert "Round 3: the Chair input contains 44 distinct identified role rows of 45 configured roles" in unresolved
+    assert f"Round 3: the Chair input contains {completed_roles} distinct identified role rows of {total_roles} configured roles" in unresolved
     assert "At least 1 role row(s) are absent" in unresolved
     assert "RO-05" in flags
     assert "Saved-input completeness" in report.chair_conclusion
     assert "Round 2: 1 distinct role(s) have no usable completed result contribution" in report.chair_conclusion
-    assert "Round 3: the Chair input contains 44 distinct identified role rows of 45 configured roles" in report.chair_conclusion
-    assert "Round 2: 44/44 insufficient-information" in report.overall_educational_synthesis
-    assert "Round 3: 44/44 insufficient-information" in report.overall_educational_synthesis
+    assert f"Round 3: the Chair input contains {completed_roles} distinct identified role rows of {total_roles} configured roles" in report.chair_conclusion
+    assert f"Round 2: {completed_roles}/{completed_roles} insufficient-information" in report.overall_educational_synthesis
+    assert f"Round 3: {completed_roles}/{completed_roles} insufficient-information" in report.overall_educational_synthesis
 
 
 def test_chair_synthesis_traces_examples_to_saved_role_records_in_all_three_rounds():

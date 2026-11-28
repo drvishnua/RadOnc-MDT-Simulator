@@ -115,6 +115,7 @@ class SyntheticCase(StrictModel):
     patient_consent_status: Literal["NOT_ASKED", "PENDING", "GIVEN", "DECLINED", "WITHDRAWN"] | None = None
     social_context: list[str] = Field(default_factory=list, max_length=30)
     resource_context: list[str] = Field(default_factory=list, max_length=30)
+    unavailable_resources: list[str] = Field(default_factory=list, max_length=40)
     known_unknowns: list[str] = Field(default_factory=list, max_length=40)
 
     # Metadata maps are intentionally not registry fields: they describe the
@@ -132,6 +133,7 @@ class SyntheticCase(StrictModel):
         "family_caregiver_context",
         "social_context",
         "resource_context",
+        "unavailable_resources",
         "known_unknowns",
         "current_medications",
         "known_allergies",

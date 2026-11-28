@@ -173,12 +173,12 @@ def test_bounded_chair_records_are_saved_and_reloaded_without_bypassing_45_role_
         case, roles, r2_rows, r3_rows, []
     )
 
-    from app.agents.catalog import AGENT_PROFILES
+    from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
 
-    assert saved["run_summary"]["total_agents"] == len(AGENT_PROFILES)
+    assert saved["run_summary"]["total_agents"] == len(PARTICIPATING_AGENT_PROFILES)
     assert saved["run_summary"]["patient_id"] is not None
     assert saved["run_summary"]["case_version_id"] is not None
-    assert len(saved["round1_rows"]) == len(AGENT_PROFILES)
+    assert len(saved["round1_rows"]) == len(PARTICIPATING_AGENT_PROFILES)
     assert sum(row["status"] == "completed" for row in saved["round1_rows"]) == 3
     assert {row["agent_id"] for row in saved["round2_rows"]} == {
         role["agent_id"] for role in roles
@@ -192,7 +192,7 @@ def test_bounded_chair_records_are_saved_and_reloaded_without_bypassing_45_role_
     assert saved["round_summaries"][2]["total_agents"] == 3
     assert saved["round_summaries"][3]["status"] == "completed"
     assert saved["round_summaries"][3]["total_agents"] == 3
-    assert "45 successful independent assessments" in saved["production_round2_guard"]
+    assert "37 successful independent assessments" in saved["production_round2_guard"]
     assert saved["temporary_database_deleted"] is True
     assert not Path(saved["temporary_database_path"]).exists()
     assert run_store.DB_PATH == previous_db_path

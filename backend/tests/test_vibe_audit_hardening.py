@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agent_schemas import AgentAssessment
-from app.agents.catalog import AGENT_PROFILES
+from app.agents.catalog import AGENT_PROFILES, PARTICIPATING_AGENT_PROFILES
 from app.config import AppSettings
 from app.main import app
 from app.services.ollama import OllamaUnavailable, ensure_ollama_service_and_model
@@ -149,7 +149,7 @@ def test_single_role_failure_and_circuit_breaker_in_r1(monkeypatch, tmp_path):
 
     summary = client.get(f"/api/runs/{run_id}").json()
     assert summary["status"] == "completed_with_errors"
-    assert summary["completed_count"] == len(AGENT_PROFILES) - 1
+    assert summary["completed_count"] == len(PARTICIPATING_AGENT_PROFILES) - 1
     assert summary["failed_count"] == 1
 
     # Part B: Consecutive OllamaUnavailable failures trip the circuit breaker cleanly
@@ -172,7 +172,7 @@ def test_single_role_failure_and_circuit_breaker_in_r1(monkeypatch, tmp_path):
 
     assert call_count == 3
     results2 = client.get(f"/api/runs/{run_id2}/results").json()["results"]
-    assert len(results2) == len(AGENT_PROFILES)
+    assert len(results2) == len(PARTICIPATING_AGENT_PROFILES)
     assert all(row["status"] == "failed" for row in results2)
     assert any("CircuitBreakerOpen" in (row["error_message"] or "") for row in results2)
 
@@ -304,5 +304,5 @@ def test_ensure_ollama_service_and_model_spawns_on_win32(monkeypatch):
 
 
 def test_agent_profiles_catalog_count():
-    assert len(AGENT_PROFILES) == 49
-    assert len(AGENT_PROFILES) * 2 == 98
+    assert len(AGENT_PROFILES) == 38
+    assert len(PARTICIPATING_AGENT_PROFILES) == 37

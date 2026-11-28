@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
 from app.round_schemas import FinalMDTReport, FinalReportDraft
 from app.schemas import SyntheticCase
 from app.services.case_integrity import (
@@ -108,7 +109,7 @@ def reconcile_chair_report_draft(
                     f"{row.get('agent_name', 'Role')} ({position}, Round 1): "
                     f"{_compact(result.get('provisional_conclusion', ''), 300)}"
                 )
-    minority_views = minority_views[:45]
+    minority_views = minority_views[: len(PARTICIPATING_AGENT_PROFILES)]
 
     unresolved: list[str] = [
         "No proposition-level consensus is established by the saved free-text agreement "
@@ -263,6 +264,29 @@ def reconcile_chair_report_draft(
 
     unresolved = _unique_strings(unresolved, limit=15)
 
+    primary_rec = _compact(
+        redact_flagged_tnm_values(draft.primary_recommendation or draft.chair_conclusion or "", []),
+        2500,
+    ) or chair_conclusion
+    rationale_synth = _compact(
+        redact_flagged_tnm_values(
+            draft.clinical_rationale_synthesis or draft.overall_educational_synthesis or "",
+            [],
+        ),
+        4000,
+    ) or overall
+    dissent_alt = (
+        _unique_strings(draft.dissenting_alternative_views, limit=20)
+        if draft.dissenting_alternative_views
+        else list(minority_views)[:20]
+    )
+    follow_up_steps = (
+        _unique_strings(draft.follow_up_plan_next_steps, limit=20)
+        if draft.follow_up_plan_next_steps
+        else list(missing_information)
+    )
+    specialty_weight_list = list(draft.specialty_weighting or [])
+
     return FinalMDTReport(
         run_id=run_id,
         report_title=build_case_report_title(case),
@@ -281,6 +305,11 @@ def reconcile_chair_report_draft(
         governance_and_safeguarding_considerations=governance,
         evidence_limitations=evidence_limitations,
         chair_reflection=reflection,
+        primary_recommendation=primary_rec,
+        clinical_rationale_synthesis=rationale_synth,
+        specialty_weighting=specialty_weight_list,
+        dissenting_alternative_views=dissent_alt,
+        follow_up_plan_next_steps=follow_up_steps,
         case_data_integrity_flags=(
             _unique_strings(
                 [flag for _, result in (r1 + r2 + r3) for flag in (result.get("case_data_integrity_flags") or [])],
@@ -392,26 +421,57 @@ async def generate_chair_report(
             "representative_views": representative,
         }
 
+    from app.agents.catalog import COORDINATOR_PROFILE, format_institute_resources_context
+
+    def all_statements_digest(items: list[dict], round_key: str) -> list[dict]:
+        field = "assessment" if round_key == "round1" else "result"
+        entries = _round_items(items, field)
+        out: list[dict] = []
+        for row, result in entries:
+            item: dict[str, Any] = {
+                "agent": row.get("agent_id"),
+                "role": row.get("agent_name"),
+                "position": result.get("position"),
+                "conclusion": chair_prompt_text(result.get("provisional_conclusion", ""), 180),
+            }
+            if round_key == "round1":
+                item["option"] = chair_prompt_text(result.get("preferred_educational_option", ""), 140)
+            else:
+                item["statement"] = chair_prompt_text(result.get("response_to_other_perspectives", ""), 260)
+                if result.get("risk_flags"):
+                    item["risks"] = [chair_prompt_text(v, 90) for v in (result.get("risk_flags") or [])[:2]]
+            out.append(item)
+        return out
+
+    resource_block = format_institute_resources_context(
+        list(case.resource_context or []),
+        list(getattr(case, "unavailable_resources", None) or []),
+    )
+
     prompt = (
-        "ROUND 4 — MDT CHAIR SYNTHESIS. Synthesize the completed independent, debate, and "
-        "adversarial stages. This is an educational record, not a clinical treatment decision. "
-        "Do not invent consensus. Explicitly separate genuine agreement from unresolved dissent. "
-        "Do not recommend a patient-specific treatment or include doses. Evidence retrieval is "
-        "not connected: say so, and identify evidence gaps rather than inventing citations. "
-        "Do not silently resolve contradictory facts. Preserve the source-case's explicitly attributed opinions and every condition attached to them; do not relabel them as verified facts or MDT consensus. Reconcile the saved R2/R3 substantive_challenges as source-attributed review records, retaining their originating role IDs and round. Do not silently discard a challenge because it is absent from a compressed representative digest. Do not say unanimous, all agents, or no dissent unless exact position counts support it. Treat position labels as descriptions, not votes; distinguish a conditional view from support/opposition. The software will retain saved Round-2 and Round-3 agreement statements separately with role/round attribution; do not treat those records as consensus by themselves and do not add extra JSON fields. Consensus requires the same explicit proposition or educational option to be supported in the saved contributions. A uniform position-label distribution alone is not consensus; when no shared proposition is established, set insufficient_information.\nSUPPLIED CASE:\n"
+        f"ROUND 4 — {COORDINATOR_PROFILE['name']} (SG-07)\n"
+        f"{COORDINATOR_PROFILE['prompt']}\n\n"
+        "EDUCATIONAL SAFETY BOUNDARIES: This is an educational record, not a clinical treatment decision. "
+        "Do not invent consensus, do not invent citations, and do not silently resolve contradictory facts. "
+        "Preserve the source-case's explicitly attributed opinions and every condition attached to them. Reconcile the saved R2/R3 substantive_challenges with originating role IDs and round. "
+        "Treat position labels as descriptions, not votes; distinguish conditional views from support/opposition; software will retain saved Round-2 and Round-3 agreement statements separately; do not add extra JSON fields. "
+        "The saved contribution schema has no normalized shared-proposition identifier: set consensus_status to insufficient_information and consensus_points to [] when no common proposition is established, while populating the 5-part educational Chair synthesis fields (`primary_recommendation`, `clinical_rationale_synthesis`, `specialty_weighting` [{team, weight, rationale}], `dissenting_alternative_views`, `follow_up_plan_next_steps`) plus `chair_conclusion`, `overall_educational_synthesis`, and `chair_reflection`.\n\n"
+        + f"{resource_block}\n\n"
+        + "SUPPLIED CASE:\n"
         + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
-        + "\nROUND 1 INDEPENDENT POSITIONS:\n"
+        + "\nALL AGENT STATEMENTS — ROUND 1:\n"
+        + json.dumps(all_statements_digest(round1_views, "round1"), ensure_ascii=False, separators=(",", ":"))
+        + "\nALL AGENT STATEMENTS — ROUND 2:\n"
+        + json.dumps(all_statements_digest(round2_views, "round2"), ensure_ascii=False, separators=(",", ":"))
+        + "\nALL AGENT STATEMENTS — ROUND 3:\n"
+        + json.dumps(all_statements_digest(round3_views, "round3"), ensure_ascii=False, separators=(",", ":"))
+        + "\nROUND 1 ASSESSMENTS:\n"
         + json.dumps(digest(round1_views, "round1"), ensure_ascii=False, separators=(",", ":"))
         + "\nROUND 2 DEBATE POSITIONS:\n"
         + json.dumps(digest(round2_views, "round2"), ensure_ascii=False, separators=(",", ":"))
         + "\nROUND 3 ADVERSARIAL REVIEW:\n"
         + json.dumps(digest(round3_views, "round3"), ensure_ascii=False, separators=(",", ":"))
-        + "\nReturn a balanced synthesis. Set consensus_status to consensus, qualified_consensus, no_consensus, or insufficient_information. "
-        "Keep the JSON output compact. chair_conclusion: 2 short sentences. overall_educational_synthesis: at most 100 words. "
-        "chair_reflection: 2 short sentences. For each list field, provide no more than 3 concise entries; use [] when there is no distinct supported point. "
-        "Populate every applicable section from the supplied records; do not leave a section empty merely to save tokens. Preserve non-modal positions and list them separately without overstating dissent. "
-        "The saved contribution schema has no normalized shared-proposition identifier. Set consensus_status to insufficient_information and consensus_points to []: role-level supports/opposes/conditional labels and free-text agreement statements cannot establish either consensus or no_consensus on a common proposition. Preserve the source-attributed positions and disagreements instead. "
-        "The output format is schema-enforced."
+        + "\nReturn a balanced synthesis. Adhere strictly to the schema."
     )
     llm_call = generate_structured_fn or _generate_structured
     draft = await llm_call(prompt, FinalReportDraft, max_tokens)
