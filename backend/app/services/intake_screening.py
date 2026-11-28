@@ -128,6 +128,43 @@ def screen_case_intake(
     # High-priority conflict resolution questions precede missing-details questions
     prioritized_questions = conflict_questions + missing_questions
 
+    # 2. Pre-MDT Staging Audit (Page 3) — runs strictly before Round 1
+    staging_audit_payload: dict[str, Any] | None = None
+    try:
+        from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+        stg = run_pre_mdt_staging_agent(case)
+        staging_audit_payload = stg.model_dump(mode="json")
+        if stg.discrepancies:
+            prioritized_questions.insert(0, {
+                "domain": "staging_audit",
+                "field_id": "stage_group",
+                "priority": "high",
+                "question": (
+                    f"Staging mismatch detected ({stg.discrepancies[0]}). "
+                    f"Accept calculated stage '{stg.provisional_stage_label}' or confirm your entered stage before convening the board?"
+                ),
+            })
+        if stg.missing_prognostic_factors:
+            for factor_msg in stg.missing_prognostic_factors:
+                prioritized_questions.append({
+                    "domain": "staging_audit",
+                    "field_id": "prognostic_factors",
+                    "priority": "medium",
+                    "question": f"Missing prognostic factor for complete staging: {factor_msg}",
+                })
+        if stg.status == "unmapped" and not getattr(case, "verified_stage", None):
+            prioritized_questions.append({
+                "domain": "staging_audit",
+                "field_id": "verified_stage",
+                "priority": "medium",
+                "question": (
+                    "Primary site is not mapped to a deterministic TNM table. "
+                    "Please confirm the staging system and stage group on Page 3 before convening the board."
+                ),
+            })
+    except Exception:
+        staging_audit_payload = None
+
     return {
         "screening_version": "2.0.0",
         "case_snapshot": case.model_dump(exclude_none=True),
@@ -136,6 +173,7 @@ def screen_case_intake(
         "conflicts": conflicts,
         "questions": prioritized_questions,
         "declined_domains": sorted(declined),
+        "staging_audit": staging_audit_payload,
         "ready_to_accept_with_gaps": True,
         "disclaimer": (
             "Completeness screening only; not clinical validation. Missing information remains unknown. "

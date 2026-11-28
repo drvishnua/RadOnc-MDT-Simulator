@@ -22,6 +22,7 @@ class PreMDTStagingAssessment(BaseModel):
     agent_id: str = "STG-00"
     agent_name: str = "Pre-MDT Clinical & Imaging Staging Agent"
     staging_locked: bool = True
+    status: Literal["mapped", "unmapped"] = "mapped"
     mode: Literal[
         "provisional_derived",
         "verified_concordant",
@@ -34,10 +35,13 @@ class PreMDTStagingAssessment(BaseModel):
     provided_staging: dict[str, str | None] = Field(default_factory=dict)
     provisional_tnm: dict[str, str | None] = Field(default_factory=dict)
     provisional_stage_label: str
+    prognostic_stage_label: str | None = None
+    risk_group: str | None = None
     clinical_findings_used: list[str] = Field(default_factory=list)
     discrepancies: list[str] = Field(default_factory=list)
     correlation_notes: list[str] = Field(default_factory=list)
     missing_for_complete_staging: list[str] = Field(default_factory=list)
+    missing_prognostic_factors: list[str] = Field(default_factory=list)
     summary: str
     safety_boundary: str = "educational_simulation_only"
 
@@ -111,25 +115,32 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
     provided_n = case.clinical_n_stage or None
     provided_m = case.clinical_m_stage or None
     provided_group = case.stage_group or None
-    has_provided = any([provided_t, provided_n, provided_m, provided_group])
+    verified_stage = getattr(case, "verified_stage", None)
+    has_provided = any([provided_t, provided_n, provided_m, provided_group, verified_stage])
 
+    site_status: Literal["mapped", "unmapped"] = "unmapped" if raw.get("status") == "unmapped" else "mapped"
     derived_t = raw.get("derived_t_stage")
     derived_n = raw.get("derived_n_stage")
     derived_m = raw.get("derived_m_stage")
     derived_group = raw.get("derived_stage_group")
+    prognostic_stage_label = raw.get("prognostic_stage_group")
+    risk_group = raw.get("risk_group")
     discrepancies: list[str] = list(raw.get("discrepancies") or [])
     correlation_notes: list[str] = list(raw.get("correlation_notes") or [])
+    missing_prognostic: list[str] = list(raw.get("missing_prognostic_factors") or [])
 
-    t_tok = derived_t or "Tx"
-    n_tok = derived_n or "Nx"
-    m_tok = derived_m or "Mx"
-    group_suffix = f" ({derived_group})" if derived_group else ""
-    provisional_stage_label = f"c{t_tok} {n_tok} {m_tok}{group_suffix}"
+    t_tok = derived_t or (provided_t.strip() if provided_t else "Tx")
+    n_tok = derived_n or (provided_n.strip() if provided_n else "Nx")
+    m_tok = derived_m or (provided_m.strip() if provided_m else "Mx")
+    eff_group = verified_stage or derived_group or provided_group
+    group_suffix = f" ({eff_group})" if eff_group else ""
+    t_disp = t_tok if str(t_tok).lower().startswith(("c", "p")) else f"c{t_tok}"
+    provisional_stage_label = verified_stage or f"{t_disp} {n_tok} {m_tok}{group_suffix}"
 
     findings: list[str] = []
-    if raw.get("extracted_tumor_size_cm") is not None:
-        findings.append(f"Primary tumor dimension documented: {raw['extracted_tumor_size_cm']} cm.")
-    node_details = raw.get("extracted_node_details") or {}
+    if raw.get("tumor_size_cm") is not None:
+        findings.append(f"Primary tumor dimension documented: {raw['tumor_size_cm']} cm.")
+    node_details = raw.get("node_features") or {}
     if derived_n:
         findings.append(
             f"Nodal assessment: {node_details.get('description', 'documented')} -> {derived_n}."
@@ -140,22 +151,36 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
         findings.append(f"Imaging summary: {case.imaging_summary.strip()}")
 
     missing: list[str] = []
-    if not derived_t:
-        missing.append("Primary tumor dimension or local anatomical extent (Tx).")
-    if not derived_n:
-        missing.append("Neck/regional nodal imaging or examination (Nx — do not assume N0).")
-    if not derived_m:
-        missing.append("Distant metastatic workup (Mx — do not assume M0).")
-    if raw.get("hpv_p16_status") == "unknown" and "oropharynx" in (case.primary_site or "").lower():
-        missing.append("p16/HPV biomarker status for AJCC 8th Edition oropharyngeal staging.")
+    if site_status == "mapped":
+        if not derived_t and not provided_t:
+            missing.append("Primary tumor dimension or local anatomical extent (Tx).")
+        if not derived_n and not provided_n:
+            missing.append("Regional nodal imaging or examination (Nx — do not assume N0).")
+        if not derived_m and not provided_m:
+            missing.append("Distant metastatic workup (Mx — do not assume M0).")
+        missing.extend(missing_prognostic)
+    else:
+        if not has_provided:
+            missing.append("Site-specific staging confirmation (site not mapped to deterministic TNM table).")
 
-    if has_provided and discrepancies:
+    if verified_stage:
         mode: Literal[
             "provisional_derived",
             "verified_concordant",
             "discrepancy_detected",
             "insufficient_staging_data",
-        ] = "discrepancy_detected"
+        ] = "verified_concordant"
+        discrepancies = []
+        summary = f"Pre-board audited and user-confirmed stage: {verified_stage}."
+    elif site_status == "unmapped":
+        mode = "verified_concordant" if has_provided else "insufficient_staging_data"
+        summary = (
+            f"Unmapped primary site ({case.primary_site or 'unspecified'}): preserving user-supplied staging ({provisional_stage_label}) without cross-site fallback."
+            if has_provided
+            else "Primary site is unmapped to deterministic TNM tables; confirm staging fields on Page 3 Case Audit."
+        )
+    elif has_provided and discrepancies:
+        mode = "discrepancy_detected"
         summary = (
             f"Provided staging does not fully match clinical and imaging findings: {discrepancies[0]} "
             f"Provisional imaging-correlated staging is {provisional_stage_label} under {raw.get('applicable_system', 'AJCC 8th Edition')}."
@@ -188,6 +213,7 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
 
     return PreMDTStagingAssessment(
         staging_locked=True,
+        status=site_status,
         mode=mode,
         applicable_system=applicable_system,
         staging_reference_ids=ref_ids,
@@ -205,9 +231,12 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
             "stage_group": derived_group,
         },
         provisional_stage_label=provisional_stage_label,
+        prognostic_stage_label=prognostic_stage_label,
+        risk_group=risk_group,
         clinical_findings_used=findings,
         discrepancies=discrepancies,
         correlation_notes=correlation_notes,
         missing_for_complete_staging=missing,
+        missing_prognostic_factors=missing_prognostic,
         summary=summary,
     )

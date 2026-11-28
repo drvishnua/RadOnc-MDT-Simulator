@@ -245,17 +245,32 @@ async def generate_agent_assessment(
             "- Keep provisional_conclusion, preferred_educational_option, and perspective_summary distinct, grammatical, and non-repetitive.\n"
         )
 
+    settled_stage = getattr(case, "verified_stage", None) or pre_staging.provisional_stage_label
+    prog_note = (
+        f" | Prognostic Stage: {pre_staging.prognostic_stage_label}"
+        if getattr(pre_staging, "prognostic_stage_label", None)
+        else ""
+    )
+    risk_note = f" | Risk Group: {pre_staging.risk_group}" if getattr(pre_staging, "risk_group", None) else ""
+    role_id = profile.get("agent_id", "")
+    staging_red_flag_rule = (
+        "Only raise a staging-related red_flag=true if you spot a severe, newly noticed clinical contradiction in the raw case text."
+        if role_id in ("SO-01", "SG-05")
+        else "Do NOT raise staging-related red_flag=true or spend your response debating TNM/stage group."
+    )
     staging_prompt_block = (
         f"\n\nPRE-MDT STAGING AGENT REPORT (STG-00 — LOCKED FOR SIMULATION):\n"
-        f"- Mode: {pre_staging.mode}\n"
-        f"- Locked Stage: {pre_staging.provisional_stage_label} ({pre_staging.applicable_system})\n"
+        f"- Confirmed Stage: {settled_stage}{prog_note}{risk_note} ({pre_staging.applicable_system})\n"
         f"- Rules Applied: {', '.join(pre_staging.staging_reference_ids)}\n"
         f"- Summary: {pre_staging.summary}\n"
-        + (f"- Discrepancies: {'; '.join(pre_staging.discrepancies)}\n" if pre_staging.discrepancies else "")
-        + (f"- Missing for Complete Staging: {'; '.join(pre_staging.missing_for_complete_staging)}\n" if pre_staging.missing_for_complete_staging else "")
-        + "STAGING LOCK MANDATE: STG-00 has FIXED the authoritative staging for this simulation. "
-        "No other agent may rethink, re-stage, override, or dispute T, N, or M during this simulation. "
-        "Use ONLY the locked stage above, NEVER invent N0 when nodal status is Nx/unreported, and NEVER ignore imaging-documented nodal involvement."
+        + (
+            f"- Missing Prognostic Factors: {'; '.join(pre_staging.missing_prognostic_factors)}\n"
+            if getattr(pre_staging, "missing_prognostic_factors", None)
+            else ""
+        )
+        + "STAGING LOCK MANDATE (SETTLED STAGE): The staging has already been audited and confirmed before the board convened. "
+        "Treat the confirmed stage as settled and focus your discussion on treatment strategy, evidence, toxicity, "
+        f"OAR safety, institute resources, and patient outcomes. {staging_red_flag_rule}"
     )
 
     prompt = (

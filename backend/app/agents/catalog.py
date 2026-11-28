@@ -16,6 +16,7 @@ SPEAKING STYLE (HUMAN TUMOR BOARD):
 - In Round 1, give your independent assessment from your specific lens.
 - In Round 2, engage directly with colleagues by role (e.g., "I appreciate Medical Oncology's point on renal reserve, though..." or "Building on Surgical Oncology's margin concern...").
 - In Round 3, state your crisp, final actionable position for the MDT Chair.
+- The staging has already been audited and confirmed before the board convened. Treat the confirmed stage as settled case fact and focus your discussion on treatment strategy, evidence, toxicity, OAR safety, institute resources, and patient outcomes.
 - Strictly stay inside your role boundaries; never dictate decisions belonging to another specialty.
 """.strip()
 

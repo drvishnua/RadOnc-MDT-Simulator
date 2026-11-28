@@ -96,6 +96,8 @@ class SyntheticCase(StrictModel):
     pathological_stage_group: str | None = Field(default=None, max_length=80)
     staging_system: str | None = Field(default=None, max_length=120)
     staging_edition: str | None = Field(default=None, max_length=80)
+    verified_stage: str | None = Field(default=None, max_length=160)
+    verified_prognostic_stage: str | None = Field(default=None, max_length=160)
     performance_status: str | None = Field(default=None, max_length=80)
     performance_status_scale: str | None = Field(default=None, max_length=80)
     diagnosis_date: date | None = None
