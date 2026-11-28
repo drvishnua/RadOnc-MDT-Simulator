@@ -433,3 +433,66 @@ async def test_evidence_retrieval_exception_fallback_in_ollama_and_mdt_generatio
     )
     assert r2_contribution.position == "supports"
     assert any("Evidence retrieval omitted in generate_debate_contribution" in call for call in debug_calls)
+
+
+def test_cross_site_bleeding_prevented_for_lung_breast_prostate_and_hn_preserved() -> None:
+    """Non-H&N cases (Lung NSCLC, Breast, Prostate) must never retrieve H&N passages,
+    while Head & Neck (Oropharynx) continues to retrieve H&N passages cleanly."""
+    indexer = MedicalLibraryIndexer(library_dir=".", db_path=":memory:")
+    # Index H&N guidelines, trials, and a site-specific textbook chapter
+    indexer.index_text_chunks(
+        doc_id="NCCN-HN-2024",
+        title="NCCN Head and Neck Cancers Guidelines",
+        domain="guidelines",
+        disease_sites=["head_and_neck"],
+        text_chunks=[
+            "Oropharynx squamous cell carcinoma (p16+) and tonsil primary management with IMRT 70 Gy.",
+            "RTOG 9501 and EORTC 22931 adjuvant cisplatin chemoradiation for high-risk head and neck.",
+        ],
+    )
+    indexer.index_text_chunks(
+        doc_id="PB-CH45-LARYNX",
+        title="Perez & Brady Chapter 45: Larynx and Hypopharynx",
+        domain="textbooks_radiobiology",
+        disease_sites=["head_and_neck"],
+        text_chunks=[
+            "Squamous cell carcinoma of the larynx and tonsil radiotherapy portals and pharyngeal constrictor sparing.",
+        ],
+    )
+    # Index Lung passages so Lung case has relevant matches
+    indexer.index_text_chunks(
+        doc_id="NCCN-NSCLC-2024",
+        title="NCCN Non-Small Cell Lung Cancer Guidelines",
+        domain="guidelines",
+        disease_sites=["lung"],
+        text_chunks=[
+            "Stage IIIA unresectable NSCLC squamous cell carcinoma: concurrent chemoradiation followed by durvalumab (PACIFIC).",
+        ],
+    )
+
+    engine = EvidenceRetrievalEngine(indexer=indexer)
+    hn_markers = ("-hn-", "larynx", "oropharynx", "tonsil", "rtog 9501", "eortc 22931")
+
+    for site_label, histology in [
+        ("Lung (Stage IIIA NSCLC)", "Squamous cell carcinoma"),
+        ("Breast", "Invasive ductal carcinoma"),
+        ("Prostate", "Adenocarcinoma"),
+    ]:
+        case_payload = _make_case(primary_site=site_label, histology=histology)
+        for role_id in ("RO-01", "MO-01", "SO-01", "SG-01"):
+            passages = engine.retrieve_evidence_for_role(role_id=role_id, case=case_payload, limit=5)
+            for p in passages:
+                combined = f"{p.source_id} {p.title} {p.snippet}".lower()
+                assert not any(m in combined for m in hn_markers), (
+                    f"Cross-site H&N leak for {site_label} / {role_id}: {p.source_id} ({p.title})"
+                )
+
+    hn_passages = engine.retrieve_evidence_for_role(
+        role_id="RO-01",
+        case=_make_case(primary_site="Oropharynx (Tonsil)", histology="Squamous cell carcinoma"),
+        limit=5,
+    )
+    assert any(
+        "hn" in p.source_id.lower() or "oropharynx" in p.snippet.lower() or "tonsil" in p.snippet.lower()
+        for p in hn_passages
+    )

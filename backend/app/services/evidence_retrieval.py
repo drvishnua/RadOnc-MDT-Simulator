@@ -131,6 +131,75 @@ def _match_site_pattern(text: str | None) -> str | None:
     return None
 
 
+_EXTRA_SITE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "head_and_neck": (
+        "-hn-",
+        "hn-",
+        "oropharyngeal",
+        "constrictor",
+        "xerostomia",
+        "rtog 91-11",
+        "rtog 9501",
+        "eortc 22931",
+        "mach-nc",
+        "tax 323",
+        "tax 324",
+    ),
+    "lung": ("-nscl", "pacific", "rtog 0236", "meso"),
+    "gynecologic": ("gog-", "outback", "figo-"),
+    "breast": ("ebctcg", "nsabp", "mastectomy", "lumpectomy"),
+    "prostate": ("gleason",),
+    "colorectal": ("total mesorectal",),
+    "gastrointestinal": (),
+    "genitourinary": (),
+    "cns": ("glioblastoma", "gbm"),
+    "hematologic": ("dlbcl", "b-cell", "t-cell", "hairy cell", "hairy_cell", "cll", "aml", "waldenstrom", "mantle cell"),
+    "sarcoma": (),
+    "skin": (),
+}
+
+
+def _detect_entry_sites(text: str, source_id: str = "") -> set[str]:
+    """Return canonical disease sites referenced in *text* or *source_id*.
+
+    Returns an empty set for truly site-agnostic/general textbooks.
+    """
+    combined = f"{text or ''} {source_id or ''}".lower().replace("_", " ")
+    matched_sites: set[str] = set()
+    for site_key, patterns in _SITE_PATTERNS.items():
+        for pattern in patterns:
+            if re.search(rf"\b{re.escape(pattern)}\b", combined, re.IGNORECASE):
+                matched_sites.add(site_key)
+                break
+    raw_combined = f"{text or ''} {source_id or ''}".lower()
+    for site_key, extra_kw in _EXTRA_SITE_KEYWORDS.items():
+        if any(kw in raw_combined for kw in extra_kw):
+            matched_sites.add(site_key)
+    return matched_sites
+
+
+def _is_passage_site_compatible(
+    case_site: str,
+    text: str,
+    source_id: str = "",
+    is_toxicity: bool = False,
+) -> bool:
+    """Return True if a passage/entry is compatible with *case_site*.
+
+    Allows site-agnostic references (empty detected sites) and normal-tissue
+    toxicity guidelines (QUANTEC/PENTEC), while strictly blocking mismatched
+    disease-site guidelines, trials, and site-specific textbook chapters.
+    """
+    if not case_site or case_site == "general":
+        return True
+    if is_toxicity:
+        return True
+    entry_sites = _detect_entry_sites(text, source_id)
+    if not entry_sites:
+        return True
+    return case_site in entry_sites
+
+
 class EvidenceRetrievalEngine:
     """Retrieves domain-matched evidence passages and formats prompt injection for MDT roles."""
 
@@ -304,6 +373,15 @@ class EvidenceRetrievalEngine:
                     r_domain = r.get("domain", "")
                     if r_domain == "general_medicine" and primary_site != "general" and not clean_id.startswith("SV"):
                         continue
+                    r_doc_id = r.get("doc_id", "")
+                    r_is_tox = any(k in r_doc_id.lower() for k in ("quantec", "pentec", "toxicity"))
+                    if not _is_passage_site_compatible(
+                        primary_site,
+                        f"{r.get('title', '')} {r.get('text', '')} {r.get('disease_site', '')}",
+                        r_doc_id,
+                        is_toxicity=r_is_tox,
+                    ):
+                        continue
                     key = (r["doc_id"], r.get("chunk_index", 0))
                     if key not in seen_keys:
                         seen_keys.add(key)
@@ -333,12 +411,22 @@ class EvidenceRetrievalEngine:
                         results = self.indexer.query(
                             query_text=fallback_query,
                             domain=domain,
+                            disease_site=primary_site if primary_site != "general" else None,
                             limit=limit,
                         )
                     except Exception:
                         results = []
                     for r in results:
                         if r.get("domain") == "general_medicine" and primary_site != "general" and not clean_id.startswith("SV"):
+                            continue
+                        r_doc_id = r.get("doc_id", "")
+                        r_is_tox = any(k in r_doc_id.lower() for k in ("quantec", "pentec", "toxicity"))
+                        if not _is_passage_site_compatible(
+                            primary_site,
+                            f"{r.get('title', '')} {r.get('text', '')} {r.get('disease_site', '')}",
+                            r_doc_id,
+                            is_toxicity=r_is_tox,
+                        ):
                             continue
                         key = (r["doc_id"], r.get("chunk_index", 0))
                         if key not in seen_keys:
@@ -388,44 +476,28 @@ class EvidenceRetrievalEngine:
 
                 # Primary disease site keywords to enforce site specificity
                 primary_site_clean = clean_site or primary_site
-                is_head_neck_case = any(k in primary_site_clean for k in ["tonsil", "oropharynx", "larynx", "pharynx", "oral", "hypopharynx", "tongue", "nasopharynx", "head"])
-                is_cervix_case = any(k in primary_site_clean for k in ["cervix", "cervical"])
-                is_lung_case = any(k in primary_site_clean for k in ["lung", "nsclc", "sclc", "bronch"])
-                is_rectum_case = any(k in primary_site_clean for k in ["rectum", "rectal", "colon", "colorectal"])
-                is_prostate_case = any(k in primary_site_clean for k in ["prostate"])
-                is_breast_case = any(k in primary_site_clean for k in ["breast"])
+                is_head_neck_case = primary_site == "head_and_neck" or any(
+                    k in primary_site_clean for k in ["tonsil", "oropharynx", "larynx", "pharynx", "oral", "hypopharynx", "tongue", "nasopharynx", "head"]
+                )
 
                 for entry in entries:
                     if any(p.source_id == entry.source_id for p in passages):
                         continue
                     topics_str = " ".join(t.lower().replace("_", " ") for t in (entry.topics or []))
                     entry_text = f"{entry.title} {topics_str} {entry.source_id}".lower()
+                    is_toxicity_guideline = any(k in entry.source_id.lower() for k in ["quantec", "pentec", "toxicity"])
 
-                    # Strictly prevent cross-disease-site guideline bleeding (e.g. HN guidelines in Cervix or Lung case)
-                    if entry.source_type != "textbook":
-                        is_hn_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["-hn-", "head and neck", "oropharyngeal", "glottic", "larynx", "nasopharynx"])
-                        is_cervix_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["cervix", "cervical", "gog-", "outback", "figo-"])
-                        is_lung_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["-nscl", "nsclc", "lung", "sclc", "meso"])
-                        is_rectum_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["rectal", "rectum", "colorectal", "colon"])
-                        is_prostate_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["prostate"])
-                        is_breast_entry = any(k in entry_text or k in entry.source_id.lower() for k in ["breast"])
-
-                        if is_cervix_case and not is_cervix_entry and not any(k in entry_text for k in ["cervix", "cervical", "gynecologic"]):
-                            if is_hn_entry or is_lung_entry or is_rectum_entry or is_prostate_entry or is_breast_entry:
-                                continue
-                        elif is_lung_case and not is_lung_entry and not any(k in entry_text for k in ["lung", "thoracic", "pulmonary"]):
-                            if is_hn_entry or is_cervix_entry or is_rectum_entry or is_prostate_entry or is_breast_entry:
-                                continue
-                        elif is_rectum_case and not is_rectum_entry and not any(k in entry_text for k in ["rectal", "rectum", "colorectal"]):
-                            if is_hn_entry or is_cervix_entry or is_lung_entry or is_prostate_entry or is_breast_entry:
-                                continue
-                        elif is_head_neck_case and not is_hn_entry and not any(k in entry_text for k in ["head and neck", "oropharynx", "larynx", "pharynx", "oral", "tongue"]):
-                            if is_cervix_entry or is_lung_entry or is_rectum_entry or is_prostate_entry or is_breast_entry:
-                                continue
+                    # Strictly prevent cross-disease-site guideline/trial/chapter bleeding
+                    if not _is_passage_site_compatible(
+                        primary_site,
+                        entry_text,
+                        entry.source_id,
+                        is_toxicity=is_toxicity_guideline,
+                    ):
+                        continue
 
                     # Exclude passages from mismatched anatomical subsites or disease sites
                     # (Allow normal tissue toxicity guidelines like QUANTEC even if other head and neck subsites like larynx are in topic tags)
-                    is_toxicity_guideline = any(k in entry.source_id.lower() for k in ["quantec", "pentec", "toxicity"])
                     if not is_toxicity_guideline and any(ex in entry_text or ex in entry.source_id.lower() for ex in subsite_exclusions):
                         if entry.source_type != "textbook" and any(ex in entry.title.lower() for ex in subsite_exclusions):
                             continue
@@ -435,7 +507,7 @@ class EvidenceRetrievalEngine:
                     if is_head_neck_case and any(k in entry_text for k in ["head and neck", "parotid", "salivary", "constrictor", "xerostomia"]):
                         site_match_count += 2
                     is_general_textbook = entry.source_type == "textbook"
-                    if not site_match_count and not is_general_textbook and not (len(passages) == 0 and "HN" in entry.source_id):
+                    if not site_match_count and not is_general_textbook:
                         continue
 
                     # Role match score: prioritize entries aligned with this role's specialty and philosophy
