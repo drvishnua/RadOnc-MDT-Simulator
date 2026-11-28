@@ -133,6 +133,7 @@ def test_r1_smart_auditor_baseline_and_r2_r3_digests(monkeypatch) -> None:
 
     async def fake_gen(prompt: str, schema_cls, _max_tokens: int):
         r3_prompts.append(prompt)
+        extra = {"source_opinion_reviews": []} if "source_opinion_reviews" in schema_cls.model_fields else {}
         return schema_cls(
             position="conditional",
             provisional_conclusion="Concurs with safe OAR-bounded RT plan pending PFTs.",
@@ -147,8 +148,8 @@ def test_r1_smart_auditor_baseline_and_r2_r3_digests(monkeypatch) -> None:
             position_changes=[],
             remaining_unknowns=[],
             risk_flags=[],
-            source_opinion_reviews=[],
             confidence=0.85,
+            **extra,
         )
 
     monkeypatch.setattr(mdt_generation, "_generate_structured", fake_gen)

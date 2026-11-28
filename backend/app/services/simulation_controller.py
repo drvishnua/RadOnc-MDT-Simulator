@@ -53,7 +53,7 @@ class SimulationController:
         else:
             self._pause_between_rounds_runs.discard(run_id)
 
-    def get_batch_concurrency(self, run_id: str, fallback: int = 1) -> int:
+    def get_batch_concurrency(self, run_id: str, fallback: int = 4) -> int:
         return self._run_concurrency.get(run_id, max(1, min(6, int(fallback))))
 
     def prioritize_agent(self, run_id: str, round_number: int, agent_id: str) -> None:

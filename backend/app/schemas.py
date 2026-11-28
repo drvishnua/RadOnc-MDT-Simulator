@@ -278,7 +278,7 @@ class PatientRunRequest(StrictModel):
         pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
     )
     full_simulation: bool = Field(default=False)
-    batch_concurrency: int = Field(default=1, ge=1, le=6)
+    batch_concurrency: int = Field(default=4, ge=1, le=6)
     pause_between_rounds: bool = Field(default=False)
     selected_agent_ids: list[AgentIdStr] | None = Field(default=None, min_length=1, max_length=60)
 

@@ -129,6 +129,41 @@ async def get_ollama_status() -> dict[str, object]:
 
 
 
+def build_compact_case_fact_sheet(case: SyntheticCase, pre_staging: Any | None = None) -> str:
+    """Build a concise (<300 token) structured Case Fact Sheet listing all provided facts."""
+    settled_stage = getattr(case, "verified_stage", None)
+    if not settled_stage and pre_staging is not None:
+        settled_stage = getattr(pre_staging, "provisional_stage_label", None)
+    if not settled_stage:
+        t = getattr(case, "clinical_t_stage", None) or ""
+        n = getattr(case, "clinical_n_stage", None) or ""
+        m = getattr(case, "clinical_m_stage", None) or ""
+        g = getattr(case, "stage_group", None) or ""
+        settled_stage = f"{t} {n} {m}".strip() + (f" ({g})" if g else "")
+    prog_stage = (
+        getattr(case, "verified_prognostic_stage", None)
+        or (getattr(pre_staging, "prognostic_stage_label", None) if pre_staging is not None else None)
+    )
+    stage_line = f"{settled_stage or 'Unspecified'}" + (f" | Prognostic: {prog_stage}" if prog_stage else "")
+    lines = [
+        "COMPACT CASE FACT SHEET (Never claim a field is missing if it is listed below):",
+        f"- Age / Sex: {case.age_years if case.age_years is not None else 'Not reported'} / {case.sex_at_birth or 'Not reported'}",
+        f"- Primary Site: {case.primary_site or 'Not reported'}" + (f" ({case.anatomical_subsite})" if case.anatomical_subsite else ""),
+        f"- Histology & Biomarkers: {case.histology or 'Not reported'}",
+        f"- Locked Stage: {stage_line}",
+        f"- Performance Status: {case.performance_status or 'Not reported'}",
+        f"- Comorbidities: {', '.join(case.relevant_comorbidities or []) or 'None reported'}",
+        f"- Prior Treatment: {', '.join(case.prior_treatment or []) or 'None reported'}",
+        f"- Patient Goals: {', '.join(case.patient_goals or []) or 'Not reported'}",
+        f"- Available Resources: {', '.join(case.resource_context or []) or 'Standard'}",
+        f"- Unavailable Resources: {', '.join(getattr(case, 'unavailable_resources', None) or []) or 'None specified'}",
+        f"- Known Unknowns: {', '.join(case.known_unknowns or []) or 'None specified'}",
+    ]
+    if case.case_summary:
+        lines.append(f"- Summary: {case.case_summary[:500]}")
+    return "\n".join(lines)
+
+
 async def generate_agent_assessment(
     profile: dict[str, str],
     case: SyntheticCase,
@@ -268,18 +303,18 @@ async def generate_agent_assessment(
             if getattr(pre_staging, "missing_prognostic_factors", None)
             else ""
         )
-        + "STAGING LOCK MANDATE (SETTLED STAGE): The staging has already been audited and confirmed before the board convened. "
+        + "STAGING LOCK MANDATE (SETTLED STAGE): No other agent may rethink, re-stage, or dispute T, N, or M. The staging has already been audited and confirmed before the board convened. "
         "Treat the confirmed stage as settled and focus your discussion on treatment strategy, evidence, toxicity, "
         f"OAR safety, institute resources, and patient outcomes. {staging_red_flag_rule}"
     )
 
+    compact_fact_sheet = build_compact_case_fact_sheet(case, pre_staging)
     prompt = (
         f"MDT Role: {role_name} ({profile.get('agent_id', '')})\n"
         f"Mandate: {role_mandate}\n"
         f"Clinical Philosophy & Risk Profile: {role_philosophy} | {role_risk}\n"
         f"Round: {round_number}\n\n"
-        f"Patient Case:\n"
-        + json.dumps(case_payload, ensure_ascii=False, separators=(",", ":"))
+        f"{compact_fact_sheet}"
         + staging_prompt_block
         + prompt_evidence
         + role_specific_prompt_additions
@@ -287,9 +322,9 @@ async def generate_agent_assessment(
         "Keep arrays short (max 2 concise items each). Keep provisional_conclusion and simplified_conclusion to 1-2 direct sentences. "
         "Required keys: position ('conditional', 'supports', or 'opposes' with explicit IF-CLAUSES; NEVER choose 'insufficient_information'), "
         "provisional_conclusion, preferred_educational_option, perspective_summary, spoken_statement (1-2 paragraph natural tumor-board prose, or 1-2 sentence baseline for RO-09/SG-05), "
-        "simplified_conclusion (crisp 1-2 sentence takeaway for tooltip and next-round digest), citations (list of guideline/trial names or IDs), "
+        "simplified_conclusion (crisp 1-2 sentence takeaway for tooltip and next-round digest), citations (list of valid source_ids consulted; [] if evidence-exempt), "
         "red_flag (boolean safety/evidence veto flag), red_flag_reason (string or null), stance_status ('initial'), "
-        "assumptions, unknowns, discussion_options, conditional_options, evidence_gaps, uncertainty_notes, disagreement_notes, confidence."
+        "assumptions, unknowns, evidence_gaps, uncertainty_notes, disagreement_notes, confidence."
     )
 
     request_body: dict[str, Any] = {

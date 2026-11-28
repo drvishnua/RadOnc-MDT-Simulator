@@ -190,8 +190,19 @@ async def generate_debate_contribution(
     allowed_sources = {("R1", profile["agent_id"])} | {
         ("R1", peer["agent_id"]) for peer in peer_views
     }
+    is_digest_mode = round_digest is not None
+    aid = str(profile.get("agent_id") or "")
+    persona_reinforcement = (
+        f"INDIVIDUAL PERSPECTIVE MANDATE ({aid} — {profile['name']}): "
+        f"Speak strictly from YOUR unique lens ({profile.get('prompt') or profile['mandate']}). "
+        f"Do NOT copy peer wording, do NOT cite {aid} in the third person, and do NOT prescribe chemotherapy, surgery, or radiation.\n"
+        if (aid.startswith("PP-") or aid == "SV-02")
+        else ""
+    )
+    filtered_peers = [p for p in peers if str(p.get("role_id") or p.get("agent_id") or "") != aid]
     prompt = (
-        "ROUND 2 — STRUCTURED MDT DEBATE. You are the role below. First inspect the "
+        persona_reinforcement
+        + "ROUND 2 — STRUCTURED MDT DEBATE. You are the role below. First inspect the "
         "verbatim case summary for each explicitly attributed opinion, its proposed option, "
         "and every stated prerequisite. Treat each as a source statement (CASE:case_summary), "
         "not a verified fact. Compare each option separately with your own R1 view and the "
@@ -272,16 +283,23 @@ async def generate_debate_contribution(
         )
         + "\n"
         f"ROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
-        "SUPPLIED CASE:\n"
-        + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
+        + (
+            __import__("app.services.ollama", fromlist=["build_compact_case_fact_sheet"]).build_compact_case_fact_sheet(case)
+            if round_digest is not None
+            else "SUPPLIED CASE:\n" + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
+        )
         + "\nSETTLED STAGE MANDATE: The staging has already been audited and confirmed before the board convened. Treat the confirmed stage as settled and focus your discussion on treatment strategy, evidence, toxicity, OAR safety, institute resources, and patient outcomes. "
         + (
             "Only raise a staging-related red_flag=true if a severe, newly noticed clinical contradiction exists in the raw case text.\n"
             if profile.get("agent_id") in ("SO-01", "SG-05")
             else "Do NOT raise staging-related red_flag=true or debate TNM/stage group.\n"
         )
-        + "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; source statements, not verified facts or your endorsement):\n"
-        + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
+        + (
+            ""
+            if is_digest_mode
+            else "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; source statements, not verified facts or your endorsement):\n"
+            + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
+        )
         + "\nYOUR ROUND-1 POSITION:\n"
         + json.dumps(own, ensure_ascii=False, separators=(",", ":"))
         + (
@@ -291,7 +309,7 @@ async def generate_debate_contribution(
             else ""
         )
         + "\nSELECTED PEER POSITIONS (compressed for local context limits):\n"
-        + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
+        + json.dumps(filtered_peers, ensure_ascii=False, separators=(",", ":"))
         + (
             "\nFULL AUDITOR CROSS-EXAMINATION MANDATE (ROUND 2): Perform your complete quantitative, mathematical, safety, evidence, equity, or safeguarding audit against peers' Round 1 positions. Raise red_flag=true with red_flag_reason if any unsafe dose, resource barrier, or unverified claim appears.\n"
             if profile.get("agent_id") in {"RO-09", "RO-10", "MO-07", "SO-08", "SG-02", "SG-03", "SG-05", "SV-02"}
@@ -310,15 +328,19 @@ async def generate_debate_contribution(
         except Exception as exc:
             logger.debug("Evidence retrieval omitted in generate_debate_contribution: %s", exc)
 
-    draft = await _generate_structured(prompt, Round2ContributionDraft, max_tokens)
+    r2_schema = RoundContributionDraft if is_digest_mode else Round2ContributionDraft
+    draft = await _generate_structured(prompt, r2_schema, max_tokens)
     payload = draft.model_dump()
+    payload.setdefault("source_opinion_responses", [])
     payload["remaining_unknowns"] = _unique_strings(
         list(case.known_unknowns or []) + list(payload.get("remaining_unknowns") or []),
         limit=8,
     )
-    expected_source_opinions = {
-        item["source_id"]: item["source_excerpt"] for item in source_opinion_register
-    }
+    expected_source_opinions = (
+        {}
+        if is_digest_mode
+        else {item["source_id"]: item["source_excerpt"] for item in source_opinion_register}
+    )
     reported_responses = payload.get("source_opinion_responses") or []
     source_opinion_response_flags: list[str] = []
     response_repair_attempted = False
@@ -429,9 +451,10 @@ async def generate_debate_contribution(
                 "has no valid model-reported position_on_source_opinion; no stance was inferred."
             )
         if expected_excerpt is None:
-            source_opinion_response_flags.append(
-                f"R2 returned an unregistered attributed-opinion response ID: {source_id or '(missing)'}."
-            )
+            if round_digest is None:
+                source_opinion_response_flags.append(
+                    f"R2 returned an unregistered attributed-opinion response ID: {source_id or '(missing)'}."
+                )
             response_item["source_excerpt"] = ""
             continue
         response_item["source_excerpt"] = expected_excerpt
@@ -459,7 +482,7 @@ async def generate_debate_contribution(
         payload["position_changes"] = [f"Round 1 → Round 2: {previous_position} → {draft.position}. Rationale: {rationale}"]
     else:
         payload["position_changes"] = []
-    payload["source_peer_ids"] = [peer["agent_id"] for peer in peer_views]
+    payload["source_peer_ids"] = [peer["agent_id"] for peer in peer_views if str(peer.get("agent_id") or "") != aid]
     payload["source_opinion_repair_attempted"] = response_repair_attempted
     payload["source_opinion_repair_status"] = response_repair_status
     payload["source_opinion_repaired_ids"] = repaired_response_ids
@@ -710,8 +733,19 @@ async def generate_adversarial_contribution(
             "Return source_opinion_reviews as an empty list. Do not invent opinions, treat R2 peer roles as case sources, "
             "or create CASE source IDs from R2 identifiers. Peer records remain separately attributable as R2 sources."
         )
+    is_digest_mode = round_digest is not None
+    aid = str(profile.get("agent_id") or "")
+    persona_reinforcement = (
+        f"INDIVIDUAL PERSPECTIVE MANDATE ({aid} — {profile['name']}): "
+        f"Speak strictly from YOUR unique lens ({profile.get('prompt') or profile['mandate']}). "
+        f"Do NOT copy peer wording, do NOT cite {aid} in the third person, and do NOT prescribe chemotherapy, surgery, or radiation.\n"
+        if (aid.startswith("PP-") or aid == "SV-02")
+        else ""
+    )
+    filtered_peers = [p for p in peers if str(p.get("role_id") or p.get("agent_id") or "") != aid]
     prompt = (
-        "ROUND 3 — ADVERSARIAL REVIEW. Educational simulation only; do not give a treatment "
+        persona_reinforcement
+        + "ROUND 3 — ADVERSARIAL REVIEW. Educational simulation only; do not give a treatment "
         "instruction or invent facts/evidence. ABSENT-IS-NOT-UNMET RULE: a missing or undocumented "
         "clinical prerequisite is unknown, not unmet, not met, failed, negative, or absent. If MRI, "
         "local staging, metastatic work-up, resectability review, or fitness/performance assessment "
@@ -878,16 +912,23 @@ async def generate_adversarial_contribution(
         )
         + "\n"
         f"ROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
-        "SUPPLIED CASE:\n"
-        + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
+        + (
+            __import__("app.services.ollama", fromlist=["build_compact_case_fact_sheet"]).build_compact_case_fact_sheet(case)
+            if round_digest is not None
+            else "SUPPLIED CASE:\n" + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))
+        )
         + "\nSETTLED STAGE MANDATE: The staging has already been audited and confirmed before the board convened. Treat the confirmed stage as settled and focus your discussion on treatment strategy, evidence, toxicity, OAR safety, institute resources, and patient outcomes. "
         + (
             "Only raise a staging-related red_flag=true if a severe, newly noticed clinical contradiction exists in the raw case text.\n"
             if profile.get("agent_id") in ("SO-01", "SG-05")
             else "Do NOT raise staging-related red_flag=true or debate TNM/stage group.\n"
         )
-        + "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; not verified facts):\n"
-        + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
+        + (
+            ""
+            if is_digest_mode
+            else "\nSERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS (exact case-summary excerpts; not verified facts):\n"
+            + json.dumps(source_opinion_register, ensure_ascii=False, separators=(",", ":"))
+        )
         + "\nYOUR R1 AND COMPLETE OWN R2 RECORD (bounded fields):\n"
         + json.dumps(own, ensure_ascii=False, separators=(",", ":"))
         + (
@@ -897,7 +938,7 @@ async def generate_adversarial_contribution(
             else ""
         )
         + "\nSELECTED SOURCE-LABELLED R2 PEER SAMPLE:\n"
-        + json.dumps(peers, ensure_ascii=False, separators=(",", ":"))
+        + json.dumps(filtered_peers, ensure_ascii=False, separators=(",", ":"))
         + "\nCONCISE CONCURRENCE RULE (STAGE 3): If your position is unchanged and your concerns are already resolved, set stance_status='concur' and emit a crisp 1-2 sentence concurrence in spoken_statement instead of repeating yourself; elaborate in 1-2 paragraphs ONLY if refining your stance (stance_status='refined') or lodging an explicit dissent for the Chair (stance_status='dissent'), raising red_flag=true if critical risk remains unresolved.\n"
         + "\nReturn concise, concrete findings only. The output format is schema-enforced."
     )
@@ -912,8 +953,10 @@ async def generate_adversarial_contribution(
         except Exception as exc:
             logger.debug("Evidence retrieval omitted in generate_adversarial_contribution: %s", exc)
 
-    draft = await _generate_structured(prompt, AdversarialContributionDraft, max_tokens)
+    r3_schema = RoundContributionDraft if is_digest_mode else AdversarialContributionDraft
+    draft = await _generate_structured(prompt, r3_schema, max_tokens)
     payload = draft.model_dump()
+    payload.setdefault("source_opinion_reviews", [])
     payload["remaining_unknowns"] = _unique_strings(
         list(case.known_unknowns or []) + list(payload.get("remaining_unknowns") or []),
         limit=8,
@@ -923,10 +966,11 @@ async def generate_adversarial_contribution(
         *allowed_peer_source_ids,
     }
     review_reference_flags: list[str] = []
-    expected_source_opinions_by_id = {
-        item["source_id"]: item["source_excerpt"]
-        for item in source_opinion_register
-    }
+    expected_source_opinions_by_id = (
+        {}
+        if is_digest_mode
+        else {item["source_id"]: item["source_excerpt"] for item in source_opinion_register}
+    )
     initial_reviews = payload.get("source_opinion_reviews") or []
     payload["model_reported_source_opinion_reviews"] = [
         json.loads(json.dumps(item))

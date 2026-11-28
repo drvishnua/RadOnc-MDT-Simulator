@@ -147,3 +147,161 @@ def test_verified_stage_locks_on_page3_without_discrepancy() -> None:
     assert stg.mode == "verified_concordant"
     assert stg.provisional_stage_label == "cT2 N1 M0 (Anatomic Stage IIB / Prognostic Stage IB)"
     assert stg.discrepancies == []
+
+
+def test_integrity_auditor_whitelists_trial_ranges_prognostic_stage_and_biomarker_exclusions() -> None:
+    from app.services.case_integrity import audit_unverified_case_claims
+
+    case = _case(
+        primary_site="Breast",
+        histology="Invasive ductal carcinoma, ER-positive, PR-positive, HER2-negative, Grade 2",
+        case_summary="54-year-old female with 3.2 cm left breast mass, 1 positive axillary node, M0.",
+        age_years=54,
+        sex_at_birth="Female",
+        clinical_t_stage="cT2",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="Stage IIB",
+    )
+    payload = {
+        "spoken_statement": (
+            "Although ACOSOG Z0011 evaluated T1-T2 cN0-N1 patients with 1-2 positive sentinel nodes, "
+            "this patient has clinical stage IIB (cT2 cN1 M0; AJCC 8th Prognostic Stage IB). "
+            "Brachytherapy is not indicated, and T-DM1 is not indicated in HER2-negative disease."
+        ),
+        "simplified_conclusion": "Recommend WBI plus RNI; brachytherapy is not indicated and T-DM1 is contraindicated for HER2-negative disease.",
+    }
+    flags = audit_unverified_case_claims(case, payload)
+    assert flags == []
+
+
+def test_chair_quality_preserves_conditional_consensus_and_connected_evidence() -> None:
+    from app.round_schemas import FinalMDTReport
+    from app.services.chair_report_quality import ensure_chair_report_completeness
+
+    report_obj = FinalMDTReport(
+        run_id="run-q-1",
+        report_title="Breast Cancer MDT Synthesis",
+        consensus_status="qualified_consensus",
+        chair_conclusion="Proceed with BCS + SLNB followed by systemic therapy and WBI+RNI.",
+        overall_educational_synthesis="Multidisciplinary conditional consensus.",
+        chair_reflection="Balanced educational synthesis.",
+        primary_recommendation="BCS + SLNB, Oncotype DX, systemic therapy, WBI + RNI.",
+        clinical_rationale_synthesis="Grounded in NCCN Breast, RxPONDER, and MA.20.",
+        consensus_points=[],
+        unresolved_disagreements=[],
+        minority_and_dissenting_views=[],
+        major_uncertainties=[],
+        missing_information_before_real_world_review=[],
+        patient_and_family_considerations=[],
+        feasibility_and_resource_considerations=[],
+        governance_and_safeguarding_considerations=[],
+        evidence_retrieval_connected=True,
+        evidence_limitations=["Citations require clinician review."],
+    )
+    cleaned = ensure_chair_report_completeness(report_obj, case=_case(primary_site="Breast"), round1_rows=[], round2_rows=[], round3_rows=[])
+    assert cleaned.consensus_status == "qualified_consensus"
+    assert "evidence retrieval is not connected" not in cleaned.overall_educational_synthesis.lower()
+    assert "local medical-library evidence retrieval was connected" in cleaned.overall_educational_synthesis.lower()
+
+
+def test_digest_mode_r2_strips_legacy_source_opinion_responses_and_excludes_self_for_pp(monkeypatch) -> None:
+    import asyncio
+    from app.agents.catalog import AGENT_PROFILES
+    from app.round_schemas import RoundContributionDraft
+    from app.services import mdt_generation
+
+    pp01 = next(p for p in AGENT_PROFILES if p["agent_id"] == "PP-01")
+    case = _case(
+        primary_site="Breast",
+        histology="Invasive ductal carcinoma, ER+, PR+, HER2-, Grade 2",
+        case_summary="54-year-old female, cT2 N1 M0.",
+    )
+    captured_schemas = []
+
+    async def fake_generate_structured(prompt, schema_cls, max_tokens=900):
+        captured_schemas.append(schema_cls)
+        assert "INDIVIDUAL PERSPECTIVE MANDATE (PP-01" in prompt
+        assert "SERVER-IDENTIFIED ATTRIBUTED SOURCE OPINIONS" not in prompt
+        return RoundContributionDraft(
+            position="conditional",
+            provisional_conclusion="Focus on functional recovery and work/daily life clarity.",
+            response_to_other_perspectives="I appreciate Surgical Oncology's plan and emphasize arm mobility.",
+            agreements=[],
+            substantive_challenges=[],
+            position_changes=[],
+            remaining_unknowns=[],
+            risk_flags=[],
+            confidence=0.8,
+            spoken_statement="From the patient quality-of-life lens, preserving arm function and clear timelines matters most.",
+            simplified_conclusion="Prioritize functional recovery and transparent scheduling.",
+            citations=[],
+            red_flag=False,
+            red_flag_reason=None,
+            stance_status="refined",
+        )
+
+    monkeypatch.setattr(mdt_generation, "_generate_structured", fake_generate_structured)
+    res = asyncio.run(
+        mdt_generation.generate_debate_contribution(
+            profile=pp01,
+            case=case,
+            own_independent_assessment={"position": "conditional", "provisional_conclusion": "Preserve QoL."},
+            peer_views=[
+                {"agent_id": "PP-01", "agent_name": "PP-01", "assessment": {"position": "conditional", "provisional_conclusion": "Self"}},
+                {"agent_id": "SO-01", "agent_name": "SO-01", "assessment": {"position": "supports", "provisional_conclusion": "BCS + SLNB."}},
+            ],
+            round_digest=[{"agent_id": "SO-01", "simplified_conclusion": "BCS + SLNB."}],
+        )
+    )
+    assert captured_schemas == [RoundContributionDraft]
+    assert "PP-01" not in res.source_peer_ids
+    assert "SO-01" in res.source_peer_ids
+
+
+def test_parallel_batch_default_and_chair_synthesis_reconciliation() -> None:
+    from app.round_schemas import FinalReportDraft
+    from app.schemas import PatientRunRequest
+    from app.services.mdt_chair_reconciler import reconcile_chair_report_draft
+
+    req = PatientRunRequest(case_version_id="11111111-1111-4111-8111-111111111111")
+    assert req.batch_concurrency == 4
+
+    case = _case(
+        primary_site="Breast",
+        histology="Invasive ductal carcinoma, ER+, PR+, HER2-, Grade 2",
+        case_summary="54-year-old female, cT2 N1 M0.",
+        known_unknowns=["Oncotype DX recurrence score pending"],
+    )
+    r1 = [
+        {"agent_id": "RO-01", "agent_name": "RO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "WBI + RNI with DIBH.", "citations": ["NCCN-BREAST-2026"]}},
+        {"agent_id": "MO-01", "agent_name": "MO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Adjuvant chemo + endocrine therapy.", "citations": ["RxPONDER"]}},
+        {"agent_id": "SO-01", "agent_name": "SO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "BCS with SLNB/TAD.", "citations": ["ACOSOG-Z0011"]}},
+    ]
+    r2 = [
+        {"agent_id": "RO-01", "agent_name": "RO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "WBI + RNI with DIBH.", "citations": ["NCCN-BREAST-2026"], "red_flag": True, "red_flag_reason": "Verify mean heart dose < 4 Gy with DIBH."}},
+        {"agent_id": "MO-01", "agent_name": "MO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "Adjuvant chemo + endocrine therapy.", "citations": ["RxPONDER"]}},
+        {"agent_id": "SO-01", "agent_name": "SO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "BCS with SLNB/TAD.", "citations": ["ACOSOG-Z0011"]}},
+    ]
+    r3 = [
+        {"agent_id": "RO-01", "agent_name": "RO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "WBI + RNI with DIBH.", "citations": ["NCCN-BREAST-2026"]}},
+        {"agent_id": "MO-01", "agent_name": "MO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "Adjuvant chemo + endocrine therapy.", "citations": ["RxPONDER"]}},
+        {"agent_id": "SO-01", "agent_name": "SO", "status": "completed", "result": {"position": "supports", "simplified_conclusion": "BCS with SLNB/TAD.", "citations": ["ACOSOG-Z0011"]}},
+    ]
+    draft = FinalReportDraft(
+        report_title="Breast Cancer (cT2 N1 M0) MDT Educational Synthesis",
+        primary_recommendation="BCS followed by adjuvant systemic therapy and WBI + RNI with DIBH.",
+        clinical_rationale="Multimodal therapy grounded in NCCN Breast, RxPONDER, and ACOSOG Z0011.",
+        consensus_status="consensus",
+        chair_conclusion="Unified multimodal educational plan across surgery, medical oncology, and radiation oncology.",
+        overall_educational_synthesis="All specialties align on curative-intent multimodal therapy with cardiac-sparing DIBH radiotherapy.",
+        chair_reflection="Balanced educational synthesis.",
+    )
+    report = reconcile_chair_report_draft("run-test", case, r1, r2, r3, draft)
+    assert report.consensus_status == "consensus"
+    assert sum(w["weight_percent"] for w in report.specialty_weighting) == 100
+    assert "BCS" in report.summary_cards.surgical_plan
+    assert "WBI" in report.summary_cards.radiation_plan
+    assert len(report.resolved_red_flags) == 1
+    assert "RO-01" in report.resolved_red_flags[0].resolution
+    assert not any("evidence retrieval is not connected" in s.lower() for s in report.evidence_limitations)

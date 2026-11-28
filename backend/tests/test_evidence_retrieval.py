@@ -496,3 +496,40 @@ def test_cross_site_bleeding_prevented_for_lung_breast_prostate_and_hn_preserved
         "hn" in p.source_id.lower() or "oropharynx" in p.snippet.lower() or "tonsil" in p.snippet.lower()
         for p in hn_passages
     )
+
+
+def test_biomarker_and_setting_filter_excludes_katherine_for_her2_negative_breast() -> None:
+    """HER2-negative, treatment-naive breast cancer must exclude KATHERINE/HER2+ trials."""
+    indexer = MedicalLibraryIndexer(library_dir=".", db_path=":memory:")
+    indexer.index_text_chunks(
+        doc_id="KATHERINE",
+        title="KATHERINE: Trastuzumab Emtansine (T-DM1) for Residual Invasive HER2-Positive Breast Cancer",
+        domain="trials_systemic",
+        disease_sites=["breast"],
+        text_chunks=[
+            "Adjuvant T-DM1 improved invasive disease-free survival in HER2-positive breast cancer with residual disease after neoadjuvant therapy.",
+        ],
+    )
+    indexer.index_text_chunks(
+        doc_id="NCCN-BREAST-2026",
+        title="NCCN Breast Cancer Guidelines",
+        domain="guidelines",
+        disease_sites=["breast"],
+        text_chunks=[
+            "For ER-positive, HER2-negative node-positive breast cancer, evaluate RxPONDER/Oncotype DX, endocrine therapy, and adjuvant WBI + RNI.",
+        ],
+    )
+    engine = EvidenceRetrievalEngine(indexer=indexer)
+    her2_neg_case = _make_case(
+        primary_site="Breast",
+        histology="Invasive ductal carcinoma, ER-positive, PR-positive, HER2-negative (IHC 1+)",
+        case_summary="54-year-old female with ER+ PR+ HER2- breast cancer. Core needle biopsy only; treatment-naive.",
+        prior_treatment=["Core needle biopsy only"],
+    )
+    passages = engine.retrieve_evidence_for_role("MO-01", her2_neg_case, limit=5)
+    assert all("katherine" not in p.source_id.lower() for p in passages)
+    assert any("breast" in p.source_id.lower() for p in passages)
+
+    # Evidence-exempt roles must receive [] (no clinical-trial RAG injection)
+    assert engine.retrieve_evidence_for_role("PP-01", her2_neg_case, limit=5) == []
+    assert engine.retrieve_evidence_for_role("SV-02", her2_neg_case, limit=5) == []

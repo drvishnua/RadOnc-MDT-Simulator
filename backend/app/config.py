@@ -25,7 +25,7 @@ class AppSettings(BaseModel):
     app_version: str = Field(default="0.1.0", min_length=1, max_length=40)
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", min_length=1)
     ollama_model: str = Field(default="qwen3.5:4b", min_length=1, max_length=120)
-    agent_concurrency: int = Field(default=1, ge=1, le=2)
+    agent_concurrency: int = Field(default=4, ge=1, le=6)
     cors_origins: list[str] = Field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS), min_length=1)
     circuit_breaker_threshold: int = Field(default=5, ge=1, le=49)
     data_dir: str | None = Field(default=None)
@@ -60,7 +60,7 @@ class AppSettings(BaseModel):
 
     @classmethod
     def from_env(cls) -> "AppSettings":
-        raw_concurrency = os.getenv("RADONC_AGENT_CONCURRENCY", "1").strip()
+        raw_concurrency = os.getenv("RADONC_AGENT_CONCURRENCY", "4").strip()
         raw_threshold = os.getenv("RADONC_CIRCUIT_BREAKER_THRESHOLD", "5").strip()
         raw_cors = os.getenv("RADONC_CORS_ORIGINS")
         cors_list = (

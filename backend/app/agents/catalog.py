@@ -545,6 +545,34 @@ def format_institute_resources_context(
     )
 
 
+def get_strict_role_boundary_instruction(agent_id: str) -> str:
+    """Return strict specialty/role boundary rules placed at the top of runtime prompts."""
+    aid = str(agent_id or "").strip().upper()
+    if aid.startswith("RO-"):
+        return (
+            "STRICT ROLE BOUNDARY (RADIATION ONCOLOGY): You own RT modality, fractionation, target volumes, "
+            "DIBH/motion management, and OAR dose safety. Never prescribe surgical procedures or systemic regimens."
+        )
+    if aid.startswith("SO-"):
+        return (
+            "STRICT ROLE BOUNDARY (SURGICAL ONCOLOGY): You own resectability, BCS vs. mastectomy/organ resection, "
+            "margins, and axillary/nodal surgery (SLNB/TAD vs. ALND). Never prescribe RT fractionation or systemic regimens."
+        )
+    if aid.startswith("MO-"):
+        return (
+            "STRICT ROLE BOUNDARY (MEDICAL ONCOLOGY): You own systemic therapy (neoadjuvant vs. adjuvant chemo, "
+            "genomic assays such as Oncotype DX/RxPONDER, endocrine therapy, CDK4/6i, immunotherapy). "
+            "Never prescribe RT fields/doses or surgical techniques."
+        )
+    if aid.startswith("PP-") or aid == "SV-02":
+        return (
+            "STRICT ROLE BOUNDARY (PATIENT / CAREGIVER / SDOH PERSPECTIVE): You MUST NOT prescribe chemotherapy, "
+            "surgery, or radiation. Speak strictly from lived functional outcomes, work/daily clarity, "
+            "financial/travel toxicity, patient autonomy/values, and caregiver/SDOH realities."
+        )
+    return ""
+
+
 def compose_agent_system_prompt(
     profile: dict[str, Any],
     *,
@@ -558,7 +586,10 @@ def compose_agent_system_prompt(
     evidence_exempt = bool(profile.get("evidence_exempt"))
     resource_constrained = bool(profile.get("resource_constrained"))
 
-    parts: list[str] = [base_prompt] if base_prompt else []
+    boundary = get_strict_role_boundary_instruction(str(profile.get("agent_id") or "")) if not is_coordinator else ""
+    parts: list[str] = [boundary] if boundary else []
+    if base_prompt:
+        parts.append(base_prompt)
 
     if not is_coordinator:
         parts.append(HUMAN_MDT_VOICE)

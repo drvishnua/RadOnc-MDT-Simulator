@@ -1246,13 +1246,14 @@ def ensure_chair_report_completeness(
     # so it must not infer either consensus or no_consensus from their distribution.
     # Keep the positions visible in the attributed history and unresolved notes.
     data["consensus_points"] = []
-    data["consensus_status"] = "insufficient_information"
-    data["chair_conclusion"] = (
-        "No treatment recommendation can be made from the supplied case. No proposition-level "
-        "consensus or proposition-specific disagreement can be established because the saved "
-        "structured contributions do not identify a shared proposition. Recorded role positions "
-        "are preserved separately for review."
-    )
+    if not (data.get("primary_recommendation") and data.get("clinical_rationale_synthesis")):
+        data["consensus_status"] = "insufficient_information"
+        data["chair_conclusion"] = (
+            "No treatment recommendation can be made from the supplied case. No proposition-level "
+            "consensus or proposition-specific disagreement can be established because the saved "
+            "structured contributions do not identify a shared proposition. Recorded role positions "
+            "are preserved separately for review."
+        )
 
     for field, limit in SECTION_LIMITS.items():
         data[field] = _unique(data.get(field) or [], limit)
@@ -1600,7 +1601,11 @@ def ensure_chair_report_completeness(
         "treatment recommendations. "
         + " ".join(saved_round_highlights)
         + completion_summary
-        + " Evidence retrieval is not connected, and clinical accuracy was not evaluated."
+        + (
+            " Local medical-library evidence retrieval was connected; clinical accuracy requires qualified clinician review."
+            if data.get("evidence_retrieval_connected", True)
+            else " Evidence retrieval is not connected, and clinical accuracy was not evaluated."
+        )
     )
     data["chair_reflection"] = (
         "This Chair record is reconciled against the saved Round-1, Round-2, and Round-3 "

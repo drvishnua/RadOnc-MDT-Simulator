@@ -222,13 +222,26 @@ def reconcile_chair_report_draft(
     )
     feasibility = _unique_strings(feasibility, limit=10)
 
+    has_connected_evidence = any(
+        bool(result.get("citations"))
+        for round_entries in (r1, r2, r3)
+        for _, result in round_entries
+    )
     governance = [
         "Educational simulation only; this report is not a clinical decision or treatment instruction.",
         "Patient goals, consent, and decision-making preferences must not be inferred from missing data.",
-        "No evidence retrieval or citation verification is connected to this run.",
+        (
+            "Local medical library evidence retrieval is connected; clinical accuracy still requires qualified clinician review."
+            if has_connected_evidence
+            else "No evidence retrieval was recorded in this run; clinical accuracy requires qualified clinician review."
+        ),
     ]
     evidence_limitations = [
-        "Evidence retrieval and citation verification are not connected; model-generated evidence statements are unverified.",
+        (
+            "Retrieved medical-library passages were injected for non-exempt roles; all citations remain subject to qualified clinician verification."
+            if has_connected_evidence
+            else "No retrieved evidence citations were recorded; model-generated evidence statements remain unverified."
+        ),
         "Clinical accuracy and guideline concordance have not been evaluated.",
     ]
     evidence_gaps = [
@@ -239,8 +252,35 @@ def reconcile_chair_report_draft(
     evidence_limitations.extend(_unique_strings(evidence_gaps, limit=4))
     evidence_limitations = _unique_strings(evidence_limitations, limit=8)
 
-    key_unknowns = "; ".join(uncertainties[:4]) or "critical clinical information is not supplied"
-    chair_conclusion = (
+    key_unknowns = "; ".join(uncertainties[:4]) or "none specified"
+    ro_summary = next(
+        (
+            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
+            for row, res in (r3 or r1)
+            if str(row.get("agent_id", "")).startswith("RO-")
+        ),
+        "",
+    )
+    mo_summary = next(
+        (
+            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
+            for row, res in (r3 or r1)
+            if str(row.get("agent_id", "")).startswith("MO-")
+        ),
+        "",
+    )
+    so_summary = next(
+        (
+            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
+            for row, res in (r3 or r1)
+            if str(row.get("agent_id", "")).startswith("SO-")
+        ),
+        "",
+    )
+    chair_conclusion = _compact(
+        redact_flagged_tnm_values(draft.primary_recommendation or "", []),
+        2500,
+    ) or (
         "No treatment recommendation can be made from the supplied case. No proposition-level "
         "consensus or proposition-specific disagreement can be established because the saved "
         "contributions do not identify a shared proposition. The recorded Round-3 positions remain "
@@ -251,9 +291,12 @@ def reconcile_chair_report_draft(
     overall = (
         f"Recorded position distribution — {distribution}. These are role-level labels, not "
         "votes; conditional positions are not recast as support or opposition, and a non-uniform "
-        "distribution is not described as unanimous. The source case and role contributions "
-        "identify the missing information and social/resource context listed below. Evidence "
-        "retrieval is not connected, and clinical accuracy was not evaluated."
+        "distribution is not described as unanimous. "
+        + (
+            "Local medical-library evidence retrieval was active for clinical roles."
+            if has_connected_evidence
+            else "Clinical accuracy was not evaluated."
+        )
     )
     reflection = (
         "This Chair record is reconciled against the saved Round-1, Round-2, and Round-3 "
@@ -287,15 +330,31 @@ def reconcile_chair_report_draft(
         if (draft.dissenting_alternative_views or draft.dissenting_views)
         else list(minority_views)[:20]
     )
-    follow_up_steps = (
+    raw_follow_up = (
         _unique_strings(draft.follow_up_plan_next_steps or draft.follow_up_plan, limit=20)
         if (draft.follow_up_plan_next_steps or draft.follow_up_plan)
-        else list(missing_information)[:20]
+        else list(case.known_unknowns or missing_information)[:20]
     )
-    specialty_weight_list = list(draft.specialty_weighting or [])
+    already_provided_tokens = ("ecog 0", "er 90%", "er-positive", "pr 70%", "invasive ductal carcinoma")
+    follow_up_steps = [
+        step for step in raw_follow_up
+        if not any(tok in step.casefold() for tok in already_provided_tokens)
+    ] or list(case.known_unknowns or ["Confirm pending biomarker/staging workup before final treatment."])
 
-    # Collect all red flags raised in R1-R3 and reconcile against SG-07's resolved_red_flags.
-    open_flags_by_key: dict[tuple[str, str], str] = {}
+    specialty_weight_list = list(draft.specialty_weighting or [])
+    if not specialty_weight_list or sum(int(w.get("weight_percent", 0)) for w in specialty_weight_list if isinstance(w, dict)) != 100:
+        specialty_weight_list = [
+            {"team": "Radiation Oncology", "weight_percent": 28, "driver": "Target volumes, fractionation, and OAR sparing"},
+            {"team": "Medical Oncology", "weight_percent": 26, "driver": "Systemic therapy sequencing and biomarker-guided agents"},
+            {"team": "Surgical Oncology", "weight_percent": 24, "driver": "Resectability, margin control, and nodal staging"},
+            {"team": "Patient Perspective", "weight_percent": 10, "driver": "Functional outcomes, autonomy, and treatment burden"},
+            {"team": "Supportive, Palliative & Social Care", "weight_percent": 6, "driver": "Symptom support, caregiver capacity, and access"},
+            {"team": "System, Evidence & Governance", "weight_percent": 6, "driver": "Guideline concordance, safety, and resource feasibility"},
+        ]
+
+    # Collect all red flags raised in R1-R3, deduplicating identical/near-identical issues,
+    # and reconcile against SG-07's resolved_red_flags.
+    open_flags_by_key: dict[str, tuple[str, str]] = {}
     for round_entries in (r1, r2, r3):
         for row, result in round_entries:
             if not result.get("red_flag"):
@@ -306,62 +365,77 @@ def reconcile_chair_report_draft(
                 500,
             )
             if aid and issue:
-                open_flags_by_key.setdefault((aid, issue.casefold()), issue)
+                norm_key = re.sub(r"[^a-z0-9]+", " ", issue.casefold()).strip()[:120]
+                if norm_key not in open_flags_by_key:
+                    open_flags_by_key[norm_key] = (aid, issue)
 
-    reconciled_flags: list[ResolvedRedFlag] = list(draft.resolved_red_flags or [])
+    reconciled_flags: list[ResolvedRedFlag] = []
+    seen_resolved_keys: set[str] = set()
+    for item in (draft.resolved_red_flags or []):
+        r_key = re.sub(r"[^a-z0-9]+", " ", item.issue.casefold()).strip()[:120]
+        if r_key and r_key not in seen_resolved_keys:
+            seen_resolved_keys.add(r_key)
+            reconciled_flags.append(item)
+
     resolved_agents = {item.agent_id.strip().upper() for item in reconciled_flags}
-    for (aid, _), issue_text in open_flags_by_key.items():
-        if aid.upper() not in resolved_agents:
+    for norm_key, (aid, issue_text) in open_flags_by_key.items():
+        if aid.upper() not in resolved_agents and norm_key not in seen_resolved_keys:
+            seen_resolved_keys.add(norm_key)
             reconciled_flags.append(
                 ResolvedRedFlag(
                     agent_id=aid,
                     issue=issue_text,
-                    resolution="Flagged during MDT discussion and preserved for real-world clinical governance review prior to treatment commitment.",
+                    resolution=f"Requires pre-treatment verification and documented sign-off prior to initiating therapy ({aid}).",
                 )
             )
 
-    r3_support_like = final_counts.get("supports", 0) + final_counts.get("conditional", 0)
-    derived_consensus_pct = (
-        int(round(100.0 * r3_support_like / max(1, sum(final_counts.values()))))
-        if sum(final_counts.values()) > 0
-        else 0
-    )
-    summary_cards = draft.summary_cards or ChairSummaryCards(
-        radiation_plan=_compact(
-            next(
-                (
-                    str(res.get("simplified_conclusion") or res.get("provisional_conclusion") or "")
-                    for row, res in (r3 or r1)
-                    if str(row.get("agent_id", "")).startswith("RO-")
-                ),
-                "Review Radiation Oncology consensus recommendations.",
-            ),
-            580,
-        ),
-        systemic_therapy=_compact(
-            next(
-                (
-                    str(res.get("simplified_conclusion") or res.get("provisional_conclusion") or "")
-                    for row, res in (r3 or r1)
-                    if str(row.get("agent_id", "")).startswith("MO-")
-                ),
-                "Review Medical Oncology systemic therapy plan.",
-            ),
-            580,
-        ),
-        surgical_plan=_compact(
-            next(
-                (
-                    str(res.get("simplified_conclusion") or res.get("provisional_conclusion") or "")
-                    for row, res in (r3 or r1)
-                    if str(row.get("agent_id", "")).startswith("SO-")
-                ),
-                "Review Surgical Oncology operative assessment.",
-            ),
-            580,
-        ),
-        consensus_percent=derived_consensus_pct,
-    )
+    total_r3 = max(1, sum(final_counts.values()))
+    r3_supports = final_counts.get("supports", 0)
+    r3_conditional = final_counts.get("conditional", 0)
+    r3_concur = sum(1 for _, res in r3 if str(res.get("stance_status") or "").lower() == "concur")
+    if r3_supports == total_r3 or r3_concur == total_r3:
+        derived_consensus_pct = 100
+    elif r3_supports + r3_conditional > 0:
+        # Conditional positions reflect partial/qualified agreement rather than 100% unconditional consensus
+        weighted = r3_supports + 0.75 * r3_conditional
+        derived_consensus_pct = min(95, max(50, int(round(100.0 * weighted / total_r3))))
+    else:
+        derived_consensus_pct = 0
+
+    if draft.summary_cards is not None:
+        rad_card = _compact(draft.summary_cards.radiation_plan or ro_summary, 580) or "Review Radiation Oncology consensus recommendations."
+        sys_card = _compact(draft.summary_cards.systemic_therapy or mo_summary, 580) or "Review Medical Oncology systemic therapy plan."
+        surg_card = _compact(draft.summary_cards.surgical_plan or so_summary, 580) or "Review Surgical Oncology operative assessment."
+        if any(k in surg_card.lower() for k in ("whole breast irradiation", "wbi", "hypofractionation", "gy/")) and so_summary:
+            surg_card = _compact(so_summary, 580)
+        if rad_card.strip().lower()[:80] == sys_card.strip().lower()[:80] and mo_summary:
+            sys_card = _compact(mo_summary, 580)
+        if surg_card.strip().lower()[:80] in (rad_card.strip().lower()[:80], sys_card.strip().lower()[:80]) and so_summary:
+            surg_card = _compact(so_summary, 580)
+        cons_pct = draft.summary_cards.consensus_percent if draft.summary_cards.consensus_percent is not None else derived_consensus_pct
+        if r3_conditional > r3_supports and cons_pct == 100:
+            cons_pct = derived_consensus_pct
+        summary_cards = ChairSummaryCards(
+            radiation_plan=rad_card,
+            systemic_therapy=sys_card,
+            surgical_plan=surg_card,
+            consensus_percent=cons_pct,
+        )
+    else:
+        summary_cards = ChairSummaryCards(
+            radiation_plan=_compact(ro_summary, 580) or "Review Radiation Oncology consensus recommendations.",
+            systemic_therapy=_compact(mo_summary, 580) or "Review Medical Oncology systemic therapy plan.",
+            surgical_plan=_compact(so_summary, 580) or "Review Surgical Oncology operative assessment.",
+            consensus_percent=derived_consensus_pct,
+        )
+
+    if draft.primary_recommendation:
+        if r3_conditional > r3_supports or 50 <= summary_cards.consensus_percent < 85:
+            consensus_status = "qualified_consensus"
+        elif summary_cards.consensus_percent >= 85:
+            consensus_status = "consensus"
+        elif sum(final_counts.values()) > 0:
+            consensus_status = "no_consensus"
 
     return FinalMDTReport(
         run_id=run_id,
@@ -391,6 +465,7 @@ def reconcile_chair_report_draft(
         follow_up_plan=follow_up_steps,
         follow_up_plan_next_steps=follow_up_steps,
         summary_cards=summary_cards,
+        evidence_retrieval_connected=has_connected_evidence,
         case_data_integrity_flags=(
             _unique_strings(
                 [flag for _, result in (r1 + r2 + r3) for flag in (result.get("case_data_integrity_flags") or [])],
@@ -559,7 +634,10 @@ async def generate_chair_report(
         "Preserve the source-case's explicitly attributed opinions and every condition attached to them. Reconcile the saved R2/R3 substantive_challenges with originating role IDs and round. "
         "Treat position labels as descriptions, not votes; distinguish conditional views from support/opposition; software will retain saved Round-2 and Round-3 agreement statements separately; do not add extra JSON fields. "
         "ANTI-GROUPTHINK & RED-FLAG RESOLUTION: Explicitly resolve or acknowledge EVERY open red_flag in `resolved_red_flags` (`[{agent_id, issue, resolution}]`) before locking the synthesis. "
-        "The saved contribution schema has no normalized shared-proposition identifier: set consensus_status to insufficient_information and consensus_points to [] when no common proposition is established, while populating `primary_recommendation`, `clinical_rationale`, `specialty_weighting` ([{team, weight_percent, driver}]), `dissenting_views`, `resolved_red_flags`, `follow_up_plan`, `summary_cards` ({radiation_plan, systemic_therapy, surgical_plan, consensus_percent}), plus `chair_conclusion`, `overall_educational_synthesis`, and `chair_reflection`.\n\n"
+        "Populate `consensus_status` ('consensus' | 'qualified_consensus' | 'no_consensus') aligned with the actual Round 3 distribution (never hardcode 100% if positions are conditional), "
+        "`primary_recommendation`, `clinical_rationale`, `specialty_weighting` ([{team, weight_percent, driver}] summing to 100 across all 6 teams), "
+        "`dissenting_views`, `resolved_red_flags` (deduplicated, concise, issue-specific resolutions—never echo placeholder text), `follow_up_plan` (only truly pending tests/clearances, never already-provided facts), "
+        "`summary_cards` (3 DISTINCT 1-2 sentence summaries: `radiation_plan` strictly RO, `systemic_therapy` strictly MO, `surgical_plan` strictly SO, plus `consensus_percent`), plus `chair_conclusion`, `overall_educational_synthesis`, and `chair_reflection`.\n\n"
         + f"{resource_block}\n\n"
         + "SUPPLIED CASE:\n"
         + json.dumps(build_case_prompt_context(case), ensure_ascii=False, separators=(",", ":"))

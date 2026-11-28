@@ -200,6 +200,91 @@ def _is_passage_site_compatible(
     return case_site in entry_sites
 
 
+_HER2_POS_ONLY_MARKERS: tuple[str, ...] = (
+    "katherine",
+    "aphinity",
+    "cleopatra",
+    "extenet",
+    "th3resa",
+    "emilia",
+    "nsabp b-31",
+    "ncctg n9831",
+    "bcirg 006",
+    "t-dm1",
+    "trastuzumab emtansine",
+    "pertuzumab",
+    "neratinib",
+    "tucatinib",
+)
+
+_POST_NEOADJUVANT_RESIDUAL_ONLY_MARKERS: tuple[str, ...] = (
+    "katherine",
+    "create-x",
+    "residual invasive disease after neoadjuvant",
+    "residual disease after neoadjuvant",
+)
+
+
+def _extract_case_biomarker_setting_flags(case: SyntheticCase) -> dict[str, bool]:
+    """Extract biomarker and treatment-setting flags from structured + summary fields."""
+    text = " ".join(
+        str(x or "")
+        for x in (
+            getattr(case, "histology", None),
+            getattr(case, "case_summary", None),
+            getattr(case, "pathology_summary", None),
+            " ".join(getattr(case, "prior_treatment", None) or []),
+        )
+    ).lower()
+    her2_neg = bool(
+        re.search(r"\bher2[\s\-]*(?:negative|neg|\-|0|1\+)\b", text)
+        or "ihc 0" in text
+        or "ihc 1+" in text
+        or "fish-" in text
+        or "triple-negative" in text
+        or "triple negative" in text
+    )
+    her2_pos = bool(
+        re.search(r"\bher2[\s\-]*(?:positive|pos|\+|3\+)\b", text)
+        or "ihc 3+" in text
+        or "fish+" in text
+    )
+    treatment_naive = any(
+        k in text
+        for k in (
+            "treatment-naive",
+            "treatment naive",
+            "biopsy only",
+            "core needle biopsy",
+            "no prior treatment",
+            "upfront",
+        )
+    ) and "neoadjuvant" not in " ".join(getattr(case, "prior_treatment", None) or []).lower()
+    return {
+        "her2_negative": her2_neg and not her2_pos,
+        "treatment_naive": treatment_naive,
+    }
+
+
+def _is_passage_biomarker_setting_compatible(
+    flags: dict[str, bool],
+    text: str,
+    source_id: str = "",
+) -> bool:
+    """Strictly exclude mismatched biomarker (e.g. KATHERINE in HER2-) or setting passages."""
+    combined = f"{source_id} {text}".lower()
+    if flags.get("her2_negative"):
+        if any(m in combined for m in _HER2_POS_ONLY_MARKERS):
+            return False
+        if "her2-positive" in combined or "her2 positive" in combined:
+            if "her2-negative" not in combined and "her2 negative" not in combined:
+                return False
+    if flags.get("treatment_naive"):
+        if any(m in combined for m in _POST_NEOADJUVANT_RESIDUAL_ONLY_MARKERS):
+            return False
+    return True
+
+
 class EvidenceRetrievalEngine:
     """Retrieves domain-matched evidence passages and formats prompt injection for MDT roles."""
 
@@ -313,6 +398,7 @@ class EvidenceRetrievalEngine:
             return []
 
         facets = self.extract_case_facets(case)
+        bio_flags = _extract_case_biomarker_setting_flags(case)
         primary_site = facets["primary_site"]
         raw_site = facets["raw_primary_site"] or primary_site
         histology = facets["histology"] or ""
@@ -382,6 +468,12 @@ class EvidenceRetrievalEngine:
                         is_toxicity=r_is_tox,
                     ):
                         continue
+                    if not _is_passage_biomarker_setting_compatible(
+                        bio_flags,
+                        f"{r.get('title', '')} {r.get('text', '')}",
+                        r_doc_id,
+                    ):
+                        continue
                     key = (r["doc_id"], r.get("chunk_index", 0))
                     if key not in seen_keys:
                         seen_keys.add(key)
@@ -426,6 +518,12 @@ class EvidenceRetrievalEngine:
                             f"{r.get('title', '')} {r.get('text', '')} {r.get('disease_site', '')}",
                             r_doc_id,
                             is_toxicity=r_is_tox,
+                        ):
+                            continue
+                        if not _is_passage_biomarker_setting_compatible(
+                            bio_flags,
+                            f"{r.get('title', '')} {r.get('text', '')}",
+                            r_doc_id,
                         ):
                             continue
                         key = (r["doc_id"], r.get("chunk_index", 0))
@@ -493,6 +591,12 @@ class EvidenceRetrievalEngine:
                         entry_text,
                         entry.source_id,
                         is_toxicity=is_toxicity_guideline,
+                    ):
+                        continue
+                    if not _is_passage_biomarker_setting_compatible(
+                        bio_flags,
+                        f"{entry_text} {' '.join(str(kp) for kp in (getattr(entry, 'key_passages', None) or []))}",
+                        entry.source_id,
                     ):
                         continue
 

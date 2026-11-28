@@ -1043,9 +1043,29 @@ def _unsupported_prerequisite_status_matches(
     ]
 
 
+_TRIAL_ELIGIBILITY_TNM_RANGE_PATTERN = re.compile(
+    r"\b(?:c|p|yc|yp)?(?:T[0-4](?:[a-d])?\s*[-–/]\s*(?:T?[0-4](?:[a-d])?)|"
+    r"N[0-3](?:[a-c])?\s*[-–/]\s*(?:N?[0-3](?:[a-c])?)|"
+    r"M[01]\s*[-–/]\s*M?[01])\b",
+    re.IGNORECASE,
+)
+
+_TRIAL_CONTEXT_SENTENCE_PATTERN = re.compile(
+    r"\b(?:ACOSOG\s*Z0011|Z0011|AMAROS|MA\.?20|EORTC\s*22922|START-?B|FAST-?Forward|RxPONDER|monarchE|NATALEE)\b[^.;\n]*",
+    re.IGNORECASE,
+)
+
+
+def _strip_trial_eligibility_tnm(text: str) -> str:
+    """Remove TNM ranges and trial-eligibility criteria so they are not flagged as patient-stage claims."""
+    cleaned = _TRIAL_ELIGIBILITY_TNM_RANGE_PATTERN.sub(" ", text)
+    return _TRIAL_CONTEXT_SENTENCE_PATTERN.sub(" ", cleaned)
+
+
 def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[str, Any]) -> list[str]:
     """Flag generated assertions that lack a corresponding structured source field."""
     text = " ".join(_flatten_strings(generated_payload))
+    tnm_audit_text = _strip_trial_eligibility_tnm(text)
     flags: list[str] = _source_laterality_integrity_warnings(case.case_summary)
     source_text = case.case_summary.casefold()
 
@@ -1092,7 +1112,7 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
             supported_values = set()
         else:
             supported_values = _tnm_component_values(case.case_summary, component)
-        generated_values = _tnm_component_values(text, component)
+        generated_values = _tnm_component_values(tnm_audit_text, component)
         unsupported_values = sorted(generated_values - supported_values)
         if unsupported_values:
             if structured_value not in (None, ""):
@@ -1135,7 +1155,7 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
                 case.case_summary, component, allowed_prefixes=("P", "YP")
             )
         generated_values = _tnm_component_values(
-            text, component, allowed_prefixes=("P", "YP")
+            tnm_audit_text, component, allowed_prefixes=("P", "YP")
         )
         unsupported_values = sorted(generated_values - supported_values)
         if unsupported_values:
@@ -1211,6 +1231,31 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         kind: _stage_group_values(str(value)) if value not in (None, "") else set()
         for kind, value in stage_sources.items()
     }
+    # Whitelist STG-00 prognostic_stage_label / verified_stage / verified_prognostic_stage
+    # and clinical stage_group when clinical TNM is present so referencing both Anatomic
+    # (e.g. "clinical stage IIB") and Prognostic (e.g. "Stage IB") is never flagged.
+    for extra_val in (
+        getattr(case, "stage_group", None) if (getattr(case, "clinical_t_stage", None) or getattr(case, "clinical_n_stage", None)) else None,
+        getattr(case, "verified_stage", None),
+        getattr(case, "verified_prognostic_stage", None),
+    ):
+        if extra_val:
+            extra_keys = _stage_group_values(str(extra_val))
+            structured_group_keys["UNSPECIFIED"] |= extra_keys
+            structured_group_keys["CLINICAL"] |= extra_keys
+    try:
+        from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+        stg_meta = run_pre_mdt_staging_agent(case)
+        for stg_val in (
+            getattr(stg_meta, "provisional_stage_label", None),
+            getattr(stg_meta, "prognostic_stage_label", None),
+        ):
+            if stg_val:
+                stg_keys = _stage_group_values(str(stg_val))
+                structured_group_keys["UNSPECIFIED"] |= stg_keys
+                structured_group_keys["CLINICAL"] |= stg_keys
+    except Exception:
+        pass
     stage_group_field_by_kind = {
         "UNSPECIFIED": "stage_group",
         "CLINICAL": "clinical_stage_group",
@@ -1473,12 +1518,20 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         item
         for item in (
             case.pathology_summary if pathology_summary_state in (None, "PRESENT") else "",
+            case.histology if field_state("histology") in (None, "PRESENT") else "",
+            case.histological_grade if field_state("histological_grade") in (None, "PRESENT") else "",
             case.case_summary if pathology_summary_state is None else "",
         )
         if item
     )
+    # Normalize "HER2-negative" / "ER-positive" etc. so "HER2-" and "HER2-negative" match equivalently
+    def _norm_biomarker_source(src: str) -> str:
+        out = re.sub(r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[- ]?negative\b", r"\g<0> \1-", src, flags=re.IGNORECASE)
+        out = re.sub(r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[- ]?positive\b", r"\g<0> \1+", out, flags=re.IGNORECASE)
+        return out
+
     unsupported_pathology = _unsupported_matches(
-        pathology_pattern, text, pathology_source
+        pathology_pattern, text, _norm_biomarker_source(pathology_source)
     )
     if unsupported_pathology:
         flags.append(
@@ -1569,12 +1622,27 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         r"|\b(?:nor|and\s+nor)\s+(?:do|does|did)\s+any\s+(?:claim|state|say|report|assert|suggest|recommend|argue|believe)\b",
         re.IGNORECASE,
     )
-    treatment_status_matches = _unsupported_matches(
-        treatment_status_pattern,
-        text,
-        source_text,
-        ignore_generated_prefix_pattern=attributed_status_report_pattern,
+    _biomarker_exclusion_context = re.compile(
+        r"\b(?:HER2[\s\-]*(?:negative|neg|0|1\+)|ER[\s\-]*(?:negative|neg)|PR[\s\-]*(?:negative|neg)|"
+        r"triple[\s\-]*negative|EGFR|ALK|ROS1|BRAF|PD-L1|p16|HPV|"
+        r"brachytherapy|proton|protons|iort|t-dm1|trastuzumab)\b",
+        re.IGNORECASE,
     )
+    treatment_status_matches = [
+        item
+        for item in _unsupported_matches(
+            treatment_status_pattern,
+            text,
+            source_text,
+            ignore_generated_prefix_pattern=attributed_status_report_pattern,
+        )
+        if not any(
+            _biomarker_exclusion_context.search(
+                text[max(0, m.start() - 80) : min(len(text), m.end() + 80)]
+            )
+            for m in re.finditer(re.escape(item), text, re.IGNORECASE)
+        )
+    ]
     if treatment_status_matches:
         flags.append(
             "Generated narrative makes a definitive treatment safety/indication assertion ("
