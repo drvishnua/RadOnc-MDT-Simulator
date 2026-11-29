@@ -341,8 +341,10 @@ async function verifyFourRoundDashboard() {
   if (seedMarker.trim() !== "DASHBOARD_E2E_SEED_CREATED") {
     throw new Error("The dashboard fixture seeder returned an unexpected status marker.");
   }
-  const registryResponse = await fetch(API_URL + "/api/patients");
-  if (!registryResponse.ok) throw new Error("The disposable dashboard fixture could not be found in the patient registry.");
+  const registryResponse = await waitUntil(async () => {
+    const res = await fetch(API_URL + "/api/patients", { headers: { Connection: "close" } });
+    return res.ok ? res : null;
+  }, "the disposable dashboard fixture in the patient registry", 10_000);
   const registryBody = await registryResponse.json();
   const fixturePatients = (registryBody.patients || []).filter(
     patient => patient.patient_name === dashboardFixtureName
