@@ -660,14 +660,20 @@ def _derive_t_stage(
         def _has_unnegated_cervix_term(terms: tuple[str, ...]) -> bool:
             neg_re = re.compile(
                 r"(?:\bno\b|\bnot\b|\bwithout\b|\babsent\b|\babsence\s+of\b|\bnegative\s+for\b|"
-                r"\bfree\s+of\b|\bnot\s+reaching\b|\bno\s+evidence\s+of\b|\bexcludes?\b|\bruled?\s+out\b)",
+                r"\bfree\s+of\b|\bnot\s+reaching\b|\bnot\s+extending\b|\bdoes\s+not\s+(?:reach|extend|involve)\b|"
+                r"\bno\s+(?:evidence|sign)\s+of\b|\bexcludes?\b|\bruled?\s+out\b)",
+                re.IGNORECASE,
+            )
+            post_neg_re = re.compile(
+                r"^\s*(?:extension|involvement|invasion)?\s*(?::|is|are|was|were)?\s*(?:absent|none|negative|excluded|ruled\s+out|not\s+(?:present|seen|identified))\b",
                 re.IGNORECASE,
             )
             for term in terms:
                 for m in re.finditer(re.escape(term), lower_text):
-                    # Check preceding clause up to 40 chars (stopping at punctuation/clause breaks)
-                    prefix = re.split(r"[,;.]", lower_text[max(0, m.start() - 40) : m.start()])[-1]
-                    if not neg_re.search(prefix):
+                    # Check preceding clause up to 60 chars (stopping at punctuation/clause breaks)
+                    prefix = re.split(r"[,;.]", lower_text[max(0, m.start() - 60) : m.start()])[-1]
+                    suffix = re.split(r"[,;.]", lower_text[m.end() : min(len(lower_text), m.end() + 30)])[0]
+                    if not neg_re.search(prefix) and not post_neg_re.search(suffix):
                         return True
             return False
 

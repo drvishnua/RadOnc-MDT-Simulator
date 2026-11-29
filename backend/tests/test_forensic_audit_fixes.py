@@ -252,3 +252,48 @@ def test_summary_cards_reject_generic_concurrence_and_high_jaccard_overlap() -> 
     assert "salvage" in report.summary_cards.surgical_plan.lower() or "hysterectomy" in report.summary_cards.surgical_plan.lower()
     assert report.summary_cards.radiation_plan != report.summary_cards.systemic_therapy
     assert report.summary_cards.systemic_therapy != report.summary_cards.surgical_plan
+
+
+def test_summary_cards_jaccard_near_duplicates_fall_back_to_distinct_modalities() -> None:
+    from app.round_schemas import ChairSummaryCards, FinalReportDraft
+    from app.services.mdt_chair_reconciler import reconcile_chair_report_draft
+
+    case = SyntheticCase(
+        scenario_title="Cervix IIIC1",
+        primary_site="Uterine Cervix",
+        histology="Squamous cell carcinoma",
+        clinical_t_stage="cT2b",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="IIIC1",
+        case_summary="48-year-old female with cervix SCC cT2b N1 M0 (Stage IIIC1).",
+    )
+    r1 = [
+        {"agent_id": "RO-01", "agent_name": "RO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Pelvic IMRT 45 Gy plus MRI-guided HDR brachytherapy boost."}},
+        {"agent_id": "MO-01", "agent_name": "MO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Concurrent weekly cisplatin 40 mg/m2."}},
+        {"agent_id": "SO-01", "agent_name": "SO", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Non-surgical management; salvage hysterectomy only if residual disease."}},
+    ]
+    r2 = [{"agent_id": r["agent_id"], "agent_name": r["agent_name"], "status": "completed", "result": {"position": "supports", "simplified_conclusion": r["assessment"]["simplified_conclusion"]}} for r in r1]
+    r3 = [{"agent_id": r["agent_id"], "agent_name": r["agent_name"], "status": "completed", "result": {"position": "supports", "simplified_conclusion": r["assessment"]["simplified_conclusion"]}} for r in r1]
+    near_dup = "Definitive concurrent chemoradiation with pelvic IMRT and weekly cisplatin for Stage IIIC1."
+    draft = FinalReportDraft(
+        report_title="Cervix IIIC1",
+        consensus_status="consensus",
+        chair_conclusion="Definitive CCRT with MRI-guided brachytherapy.",
+        overall_educational_synthesis="Definitive concurrent chemoradiation with weekly cisplatin and MRI-guided HDR brachytherapy.",
+        chair_reflection="Educational simulation synthesis only.",
+        primary_recommendation="Definitive CCRT.",
+        clinical_rationale="Standard of care.",
+        summary_cards=ChairSummaryCards(
+            radiation_plan=near_dup,
+            systemic_therapy=near_dup,
+            surgical_plan=near_dup,
+            consensus_percent=95,
+        ),
+    )
+    report = reconcile_chair_report_draft("run-jaccard", case, r1, r2, r3, draft)
+    assert "imrt" in report.summary_cards.radiation_plan.lower()
+    assert "cisplatin" in report.summary_cards.systemic_therapy.lower()
+    assert "salvage" in report.summary_cards.surgical_plan.lower()
+    assert report.summary_cards.radiation_plan != report.summary_cards.systemic_therapy
+    assert report.summary_cards.systemic_therapy != report.summary_cards.surgical_plan

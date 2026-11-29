@@ -251,25 +251,45 @@ def reconcile_chair_report_draft(
         candidates: list[tuple[int, str]] = []
         for entries in (r3, r1):
             for row, res in entries:
-                if not str(row.get("agent_id", "")).startswith(prefix):
+                aid = str(row.get("agent_id", ""))
+                if not aid.startswith(prefix):
                     continue
                 stmt = str(
                     res.get("simplified_conclusion")
                     or res.get("spoken_statement")
                     or res.get("provisional_conclusion")
+                    or res.get("preferred_educational_option")
                     or ""
                 ).strip()
                 if not stmt:
                     continue
                 low = stmt.lower()
-                is_concur = bool(re.match(r"^(?:i\s+)?concur\s+with\s+the\s+mdt\s+consensus\b", low))
+                is_concur = bool(
+                    re.match(r"^(?:i\s+)?(?:concur|agree)\s+with\s+(?:the\s+)?mdt\s+consensus\b", low)
+                    or re.match(r"^(?:unchanged|no\s+change)\s+from\s+round\b", low)
+                )
                 kw_hits = sum(1 for k in keywords if k in low)
-                score = (0 if is_concur else 10) + kw_hits
+                lead_bonus = 2 if aid.endswith("-01") else 0
+                score = (0 if is_concur else 10) + kw_hits + lead_bonus
                 candidates.append((score, stmt))
         if not candidates:
             return ""
         candidates.sort(key=lambda item: item[0], reverse=True)
         return candidates[0][1]
+
+    def _rationale_modality_sentence(keywords: tuple[str, ...]) -> str:
+        blob = " ".join(
+            [
+                str(draft.clinical_rationale_synthesis or ""),
+                *[str(x) for x in (draft.clinical_rationale or [])],
+                str(draft.primary_recommendation or ""),
+            ]
+        )
+        for sent in re.split(r"(?<=[.!?])\s+", blob):
+            s = sent.strip()
+            if s and any(k in s.lower() for k in keywords):
+                return _compact(s, 580)
+        return ""
 
     ro_summary = _best_modality_summary("RO-", ("gy", "fx", "brachytherapy", "imrt", "vmat", "rt", "radiation", "irradiation", "dibh", "hr-ctv", "oar"))
     mo_summary = _best_modality_summary("MO-", ("cisplatin", "carboplatin", "chemo", "systemic", "endocrine", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
@@ -420,33 +440,51 @@ def reconcile_chair_report_draft(
             return 0.0
         return len(ta & tb) / len(ta | tb)
 
+    def _has_modality_kw(text: str, modality_keywords: tuple[str, ...]) -> bool:
+        low = text.lower()
+        return any(re.search(rf"\b{re.escape(k)}\b", low) for k in modality_keywords)
+
     def _is_generic_concur_card(text: str, modality_keywords: tuple[str, ...]) -> bool:
         low = text.strip().lower()
         return bool(
-            re.match(r"^(?:i\s+)?concur\s+with\s+the\s+mdt\s+consensus\b", low)
-            and not any(k in low for k in modality_keywords)
+            (
+                re.match(r"^(?:i\s+)?(?:concur|agree)\s+with\s+(?:the\s+)?mdt\s+consensus\b", low)
+                or re.match(r"^(?:unchanged|no\s+change)\s+from\s+round\b", low)
+            )
+            and not _has_modality_kw(low, modality_keywords)
         )
 
+    ro_kws = ("gy", "fx", "brachytherapy", "imrt", "vmat", "rt", "radiotherapy", "radiation", "irradiation", "dibh", "hr-ctv", "ebrt", "wbi")
+    mo_kws = ("cisplatin", "carboplatin", "chemotherapy", "chemo", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab")
+    so_kws = ("surg", "surgery", "surgical", "resect", "resection", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy", "hysterectomies", "operative", "not indicated")
+
+    ro_fallback = _compact(ro_summary, 580) or _rationale_modality_sentence(ro_kws)
+    mo_fallback = _compact(mo_summary, 580) or _rationale_modality_sentence(mo_kws)
+    so_fallback = _compact(so_summary, 580) or _rationale_modality_sentence(so_kws)
+
     if draft.summary_cards is not None:
-        rad_card = _compact(draft.summary_cards.radiation_plan or ro_summary, 580) or "Review Radiation Oncology consensus recommendations."
-        sys_card = _compact(draft.summary_cards.systemic_therapy or mo_summary, 580) or "Review Medical Oncology systemic therapy plan."
-        surg_card = _compact(draft.summary_cards.surgical_plan or so_summary, 580) or "Review Surgical Oncology operative assessment."
-        if _is_generic_concur_card(rad_card, ("gy", "fx", "brachytherapy", "imrt", "vmat", "irradiation", "dibh")) and ro_summary:
-            rad_card = _compact(ro_summary, 580)
+        rad_card = _compact(draft.summary_cards.radiation_plan or ro_fallback, 580) or "Review Radiation Oncology consensus recommendations."
+        sys_card = _compact(draft.summary_cards.systemic_therapy or mo_fallback, 580) or "Review Medical Oncology systemic therapy plan."
+        surg_card = _compact(draft.summary_cards.surgical_plan or so_fallback, 580) or "Review Surgical Oncology operative assessment."
         if (
-            _is_generic_concur_card(sys_card, ("cisplatin", "carboplatin", "chemotherapy", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
+            _is_generic_concur_card(rad_card, ro_kws)
+            or not _has_modality_kw(rad_card, ro_kws)
+        ) and ro_fallback:
+            rad_card = ro_fallback
+        if (
+            _is_generic_concur_card(sys_card, mo_kws)
             or _card_jaccard(rad_card, sys_card) > 0.55
-            or not any(k in sys_card.lower() for k in ("cisplatin", "carboplatin", "chemotherapy", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
-        ) and mo_summary:
-            sys_card = _compact(mo_summary, 580)
+            or not _has_modality_kw(sys_card, mo_kws)
+        ) and mo_fallback:
+            sys_card = mo_fallback
         if (
-            _is_generic_concur_card(surg_card, ("surg", "resect", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy"))
+            _is_generic_concur_card(surg_card, so_kws)
             or _card_jaccard(rad_card, surg_card) > 0.55
             or _card_jaccard(sys_card, surg_card) > 0.55
             or any(k in surg_card.lower() for k in ("whole breast irradiation", "wbi", "hypofractionation", "gy/"))
-            or not any(k in surg_card.lower() for k in ("surg", "resect", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy"))
-        ) and so_summary:
-            surg_card = _compact(so_summary, 580)
+            or not _has_modality_kw(surg_card, so_kws)
+        ) and so_fallback:
+            surg_card = so_fallback
         cons_pct = draft.summary_cards.consensus_percent if draft.summary_cards.consensus_percent is not None else derived_consensus_pct
         if r3_conditional > r3_supports and cons_pct == 100:
             cons_pct = derived_consensus_pct
@@ -458,9 +496,9 @@ def reconcile_chair_report_draft(
         )
     else:
         summary_cards = ChairSummaryCards(
-            radiation_plan=re.sub(r"<br\s*/?>", "\n", _compact(ro_summary, 580) or "Review Radiation Oncology consensus recommendations.", flags=re.IGNORECASE),
-            systemic_therapy=re.sub(r"<br\s*/?>", "\n", _compact(mo_summary, 580) or "Review Medical Oncology systemic therapy plan.", flags=re.IGNORECASE),
-            surgical_plan=re.sub(r"<br\s*/?>", "\n", _compact(so_summary, 580) or "Review Surgical Oncology operative assessment.", flags=re.IGNORECASE),
+            radiation_plan=re.sub(r"<br\s*/?>", "\n", ro_fallback or "Review Radiation Oncology consensus recommendations.", flags=re.IGNORECASE),
+            systemic_therapy=re.sub(r"<br\s*/?>", "\n", mo_fallback or "Review Medical Oncology systemic therapy plan.", flags=re.IGNORECASE),
+            surgical_plan=re.sub(r"<br\s*/?>", "\n", so_fallback or "Review Surgical Oncology operative assessment.", flags=re.IGNORECASE),
             consensus_percent=derived_consensus_pct,
         )
 

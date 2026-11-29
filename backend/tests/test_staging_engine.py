@@ -327,3 +327,28 @@ def test_cervix_negated_sidewall_and_hydronephrosis_resolve_to_ct2b() -> None:
     stg = run_pre_mdt_staging_agent(case)
     assert stg.provisional_stage_label == "cT2b N1 M0 (Stage IIIC1)"
     assert stg.discrepancies == []
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "bilateral parametrial involvement without pelvic sidewall involvement/extension and without hydronephrosis",
+        "parametrial invasion with no pelvic sidewall extension and no hydronephrosis",
+        "parametrial extension, pelvic sidewall extension: absent, hydronephrosis: none",
+    ],
+)
+def test_cervix_negated_sidewall_variants_do_not_trigger_t3b(phrase: str) -> None:
+    from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+
+    case = _case(
+        primary_site="Cervix",
+        histology="Squamous cell carcinoma",
+        clinical_t_stage="cT2b",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="IIIC1",
+        case_summary=f"4.8 cm cervical tumor with {phrase}, 2 FDG-avid positive pelvic lymph nodes, no para-aortic or distant metastases.",
+    )
+    stg = run_pre_mdt_staging_agent(case)
+    assert stg.provisional_tnm["t"] == "T2b"
+    assert not any("T3b" in d for d in stg.discrepancies)
