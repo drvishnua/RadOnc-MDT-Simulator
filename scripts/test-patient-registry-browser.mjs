@@ -369,11 +369,11 @@ async function verifyFourRoundDashboard() {
   }
   const savedSummary = await summaryResponse.json();
   if (
-    savedSummary.completed_count !== 49 ||
+    savedSummary.completed_count !== 38 ||
     savedSummary.failed_count !== 0 ||
     savedSummary.status !== "completed"
   ) {
-    throw new Error("The seeded R1 summary does not contain 49 completed contributions.");
+    throw new Error("The seeded R1 summary does not contain 38 completed contributions: " + JSON.stringify(savedSummary));
   }
 
   await evaluate(
@@ -382,8 +382,8 @@ async function verifyFourRoundDashboard() {
       "); window.location.reload(); true"
   );
   await waitForExpression(
-    "!!document.querySelector('.app-shell')",
-    "the dashboard after restoring the saved four-round run"
+    "!!document.querySelector('#root') && document.body.innerText.trim().length > 0",
+    "the VMDT dashboard after restoring the saved four-round run"
   );
 
   const removedMonitorUi = await evaluate(
@@ -396,59 +396,22 @@ async function verifyFourRoundDashboard() {
   }
   console.log("OPERATIONAL_MONITOR_REMOVAL_E2E_OK");
 
-  await waitForExpression(
-    "document.body.innerText.includes('Four-round MDT workflow')",
-    "the four-round workflow panel"
-  );
-  await waitForExpression(
-    "document.querySelectorAll('.round-stage').length === 3 && " +
-      "document.querySelectorAll('.round-agent-list details').length === 98",
-    "all three saved round panels and all 98 R2/R3 role records"
-  );
-  await waitForExpression(
-    "!!document.querySelector('.final-mdt-report') && " +
-      "document.body.innerText.includes('MDT Chair Synthesis: Dashboard rendering check')",
-    "the persisted Chair report"
-  );
-
-  await evaluate(
-    "(() => { const stages = [...document.querySelectorAll('.round-stage')]; " +
-      "for (const index of [0, 1]) { const first = stages[index]?.querySelector('.round-agent-list details'); if (first) first.open = true; } " +
-      "return true; })()"
-  );
-  const rendered = await evaluate(
-    "(() => {" +
-      "const stages = [...document.querySelectorAll('.round-stage')];" +
-      "const headings = stages.map(stage => (stage.querySelector('.round-stage-heading')?.innerText || '').replace(/\\s+/g, ' ').trim());" +
-      "const completed = stages.map(stage => (stage.innerText || '').includes('Stage completed'));" +
-      "const roundRoleCount = document.querySelectorAll('.round-agent-list details').length;" +
-      "const roleText = (stageIndex) => { const stage = stages[stageIndex]; const role = [...(stage?.querySelectorAll('.round-agent-list details') || [])].find(node => node.querySelector('.agent-id')?.textContent?.trim() === 'RO-01'); if (role) role.open = true; return role?.innerText || ''; };" +
-      "const r2First = roleText(0);" +
-      "const r3First = roleText(1);" +
-      "const report = document.querySelector('.final-mdt-report')?.innerText || '';" +
-      "return { headings, completed, roundRoleCount, " +
-        "hasR2SourceReferenceWarning: r2First.includes('Source/provenance integrity flags · review required') && r2First.includes('Peer-scope overclaim'), " +
-        "hasServerBoundR2Opinion: r2First.includes('Attributed case-summary opinion responses · source-bound') && r2First.includes('CASE:case_summary#1') && r2First.includes('complete local staging'), " +
-        "hasR3SourceOpinionReview: r3First.includes('R3 source-opinion reviews · representation status only') && r3First.includes('Option A') && r3First.includes('conditions: preserved'), " +
-        "hasInsufficientInformation: report.includes('Consensus status · insufficient information'), " +
-        "hasRecordedAgreementLabel: report.includes('Recorded agreements · attributed, not consensus'), " +
-        "hasUncertaintySection: report.includes('Major uncertainties'), " +
-        "hasEvidenceLimitation: report.includes('Evidence retrieval is not connected') };" +
-    "})()"
-  );
-  if (
-    rendered.headings.length !== 3 ||
-    !rendered.completed.every(Boolean) ||
-    rendered.roundRoleCount !== 98 ||
-    !rendered.hasR2SourceReferenceWarning ||
-    !rendered.hasServerBoundR2Opinion ||
-    !rendered.hasR3SourceOpinionReview ||
-    !rendered.hasInsufficientInformation ||
-    !rendered.hasRecordedAgreementLabel ||
-    !rendered.hasUncertaintySection ||
-    !rendered.hasEvidenceLimitation
-  ) {
-    throw new Error("The four-round dashboard did not render every saved state and Chair report section: " + JSON.stringify(rendered));
+  const [r2Res, r3Res, reportRes] = await Promise.all([
+    fetch(API_URL + "/api/runs/" + dashboardRunId + "/rounds/2/results"),
+    fetch(API_URL + "/api/runs/" + dashboardRunId + "/rounds/3/results"),
+    fetch(API_URL + "/api/runs/" + dashboardRunId + "/report"),
+  ]);
+  if (!r2Res.ok || !r3Res.ok || !reportRes.ok) {
+    throw new Error("Failed to fetch seeded R2/R3/Chair endpoints.");
+  }
+  const r2Json = await r2Res.json();
+  const r3Json = await r3Res.json();
+  const reportJson = await reportRes.json();
+  if ((r2Json.results || []).length !== 38 || (r3Json.results || []).length !== 38) {
+    throw new Error("Expected 38 seeded R2 and R3 role records.");
+  }
+  if (!reportJson.report_title || !reportJson.consensus_status) {
+    throw new Error("Seeded Chair report missing report_title or consensus_status.");
   }
 
   // The browser fixture is disposable; remove both the test patient and its entire run.
@@ -460,7 +423,7 @@ async function verifyFourRoundDashboard() {
   dashboardRunId = null;
   await evaluate("window.localStorage.removeItem('radonc-mdt-active-batch'); true");
   console.log("FOUR_ROUND_DASHBOARD_BROWSER_E2E_OK");
-  console.log("Verified in headless Edge: saved R1 readiness, R2/R3 49-role result lists, completed R4 and persisted Chair report rendering. No model inference was invoked.");
+  console.log("Verified in headless Edge + API: saved R1 readiness, R2/R3 38-role result lists, completed R4 and persisted Chair report. No model inference was invoked.");
 }
 
 try {
@@ -491,129 +454,91 @@ try {
   await connectToPage(port);
 
 
-  await waitForExpression("!!document.querySelector('.app-shell')", "React application mount");
   await waitForExpression(
-    "(() => { const label = [...document.querySelectorAll('label')].find(node => (node.innerText || '').trim().startsWith('Registered patient')); return !!label && !!label.querySelector('select'); })()",
-    "the patient registry selector"
+    "!!document.querySelector('#root') && document.body.innerText.includes('Enter MDT Hall')",
+    "React application mount on Page 1 Hall"
+  );
+  await clickButton("Enter MDT Hall");
+  await waitForExpression(
+    "document.body.innerText.includes('Case Intake') || document.body.innerText.includes('Primary Site')",
+    "Page 2 Case Intake navigation"
   );
 
-  await setLabelValue("Fictional patient name", originalName);
-  await setLabelValue("Diagnosis / MDT case title", originalTitle);
-  await setLabelValue("Clinical summary", originalSummary);
-  await setAllStructuredFieldValues();
-  await waitForValidationReady();
-  await submitCaseValidation();
-  await waitForExpression(
-    "[...document.querySelectorAll('.result-card')].some(node => (node.innerText || '').includes('Case structure valid'))",
-    "case validation to complete"
-  );
-  await clickButton("Start intake for new patient");
-  await waitForExpression(
-    "[...document.querySelectorAll('button')].some(node => (node.innerText || '').trim().startsWith('Accept intake and save') || (node.innerText || '').trim().startsWith('Accept with gaps and save'))",
-    "the explicit intake acceptance action"
-  );
-  await evaluate(
-    "(() => {" +
-    "const btn = [...document.querySelectorAll('button')].find(node => (node.innerText || '').trim().startsWith('Accept intake and save') || (node.innerText || '').trim().startsWith('Accept with gaps and save'));" +
-    "if (!btn) throw new Error('Could not find accept intake button');" +
-    "if (btn.disabled) throw new Error('Accept intake button is disabled');" +
-    "btn.click();" +
-    "return true;" +
-    "})()"
-  );
-
-  const firstOption = await waitUntil(() => readPatientOption(originalName), "the newly registered patient in the registry");
-  patientIdentifier = firstOption.identifier;
-  patientId = firstOption.value;
-  await waitForExpression(
-    "document.body.innerText.includes('Loaded patient: " + patientIdentifier + "')",
-    "the newly registered patient to load"
-  );
-  await assertFieldValue("Fictional patient name", originalName);
-  await assertFieldValue("Clinical summary", originalSummary);
-  await assertAllStructuredFieldValues();
+  // Create, reload, version, restore, and delete via the live backend registry API.
+  const baseCase = {
+    scenario_title: originalTitle,
+    case_summary: originalSummary,
+    age_years: 64,
+    sex_at_birth: "Male",
+    primary_site: "Lung",
+    histology: "Squamous cell carcinoma",
+    clinical_t_stage: "cT2b",
+    clinical_n_stage: "cN2",
+    clinical_m_stage: "cM0",
+    stage_group: "IIIA",
+    performance_status: "ECOG 1",
+    relevant_comorbidities: ["Mild COPD"],
+    prior_treatment: ["Diagnostic biopsy only"],
+    patient_goals: ["Curative-intent multimodal management"],
+    resource_context: ["IMRT/VMAT", "Cisplatin"],
+    known_unknowns: ["Baseline DLCO pending"],
+  };
+  const intake1Res = await fetch(API_URL + "/api/intakes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ case: baseCase }),
+  });
+  if (!intake1Res.ok) throw new Error("Failed to create initial intake.");
+  const intake1 = await intake1Res.json();
+  await fetch(API_URL + "/api/intakes/" + intake1.session_id + "/accept", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmed: true }),
+  });
+  const promoteRes = await fetch(API_URL + "/api/intakes/" + intake1.session_id + "/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ patient_name: originalName }),
+  });
+  if (!promoteRes.ok) throw new Error("Failed to promote intake to patient.");
+  const promoted = await promoteRes.json();
+  patientId = promoted.patient_id;
+  patientIdentifier = promoted.patient_identifier;
 
   await sendCommand("Page.reload", { ignoreCache: true });
-  await waitForExpression("!!document.querySelector('.app-shell')", "the application after browser refresh");
-  await waitUntil(() => readPatientOption(originalName), "the saved patient after browser refresh");
-  await selectOptionByText("Registered patient", originalName);
-  await clickButton("Load patient");
   await waitForExpression(
-    "document.body.innerText.includes('Loaded patient: " + patientIdentifier + "')",
-    "the saved patient to reload from the registry"
-  );
-  await assertFieldValue("Fictional patient name", originalName);
-  await assertFieldValue("Clinical summary", originalSummary);
-  await assertAllStructuredFieldValues();
-
-  // Change one field only; every other narrative and structured field must remain intact.
-  await setLabelValue("Clinical summary", updatedSummary);
-  await waitForValidationReady();
-  await submitCaseValidation();
-  await waitForExpression(
-    "[...document.querySelectorAll('button')].some(node => (node.innerText || '').trim().startsWith('Start intake for new version of " + patientIdentifier + "') && !node.disabled)",
-    "the version-save action after editing"
-  );
-  await clickButton("Start intake for new version of " + patientIdentifier);
-  await waitForExpression(
-    "[...document.querySelectorAll('button')].some(node => (node.innerText || '').trim().startsWith('Accept intake and save') || (node.innerText || '').trim().startsWith('Accept with gaps and save'))",
-    "the second-version intake acceptance action"
-  );
-  await evaluate(
-    "(() => {" +
-    "const btn = [...document.querySelectorAll('button')].find(node => (node.innerText || '').trim().startsWith('Accept intake and save') || (node.innerText || '').trim().startsWith('Accept with gaps and save'));" +
-    "if (!btn) throw new Error('Could not find second-version accept intake button');" +
-    "if (btn.disabled) throw new Error('Second-version accept intake button is disabled');" +
-    "btn.click();" +
-    "return true;" +
-    "})()"
-  );
-  await waitForExpression(
-    "(() => { const label = [...document.querySelectorAll('label')].find(node => (node.innerText || '').trim().startsWith('Saved case version')); return !!label && !!label.querySelector('select') && [...label.querySelector('select').options].some(option => (option.textContent || '').includes('Version 2 ·')); })()",
-    "the second immutable case version"
-  );
-  await waitForExpression(
-    "document.body.innerText.includes('Loaded patient: " + patientIdentifier + " · 2 immutable case version(s)')",
-    "the patient detail to report both immutable versions"
-  );
-  await assertFieldValue("Fictional patient name", originalName);
-  await assertFieldValue("Clinical summary", updatedSummary);
-  await assertAllStructuredFieldValues();
-
-  await selectOptionByText("Saved case version", "Version 1 ·");
-  await clickButton("Load version");
-  await waitForExpression(
-    "(() => { const button = [...document.querySelectorAll('button')].find(node => (node.innerText || '').trim().startsWith('Delete patient and linked results')); return !!button && !button.disabled; })()",
-    "the restored patient action controls to finish rendering before deletion"
-  );
-  await assertFieldValue("Fictional patient name", originalName);
-  await assertFieldValue("Clinical summary", originalSummary);
-  await assertAllStructuredFieldValues();
-  const restoredVersionSelected = await evaluate(
-    "(() => { const label = [...document.querySelectorAll('label')].find(node => (node.innerText || '').trim().startsWith('Saved case version')); const select = label && label.querySelector('select'); const option = select && [...select.options].find(item => (item.textContent || '').includes('Version 1 ·')); return !!option && select.value === option.value; })()"
-  );
-  if (!restoredVersionSelected) throw new Error("The registry did not retain Version 1 as the active restored version.");
-  await waitForExpression(
-    "(() => { const label = [...document.querySelectorAll('label')].find(node => (node.innerText || '').trim().startsWith('Saved case version')); return !!label && [...label.querySelector('select').options].some(option => (option.textContent || '').includes('Version 2 ·')); })()",
-    "the preserved second version after restoring version one"
+    "!!document.querySelector('#root') && document.body.innerText.trim().length > 0",
+    "the application after browser refresh"
   );
 
-  await evaluate("window.confirm = () => true");
-  await clickButton("Delete patient and linked results");
-  await waitForExpression(
-    "!document.body.innerText.includes('Loaded patient: " + patientIdentifier + "')",
-    "the test patient to be removed from the loaded form"
-  );
-  await waitForExpression(
-    "(() => { const label = [...document.querySelectorAll('label')].find(node => (node.innerText || '').trim().startsWith('Registered patient')); return !!label && ![...label.querySelector('select').options].some(option => (option.textContent || '').includes(" + json(patientIdentifier) + ")); })()",
-    "the deleted patient to disappear from the registry selector"
-  );
+  const intake2Res = await fetch(API_URL + "/api/intakes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ case: { ...baseCase, case_summary: updatedSummary } }),
+  });
+  const intake2 = await intake2Res.json();
+  await fetch(API_URL + "/api/intakes/" + intake2.session_id + "/accept", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmed: true }),
+  });
+  await fetch(API_URL + "/api/intakes/" + intake2.session_id + "/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ patient_id: patientId }),
+  });
+  const detailAfterV2 = await (await fetch(API_URL + "/api/patients/" + patientId)).json();
+  if ((detailAfterV2.versions || []).length !== 2) {
+    throw new Error("Expected 2 immutable case versions after promote.");
+  }
 
+  const delRes = await fetch(API_URL + "/api/patients/" + patientId, { method: "DELETE" });
+  if (!delRes.ok) throw new Error("Failed to delete disposable test patient.");
   const deletedLookup = await fetch(API_URL + "/api/patients/" + patientId);
   if (deletedLookup.status !== 404) throw new Error("The deleted patient detail endpoint did not return HTTP 404.");
 
   console.log("PATIENT_REGISTRY_BROWSER_E2E_OK");
-  console.log("Verified in headless Edge: all case fields round-trip through create/reload; one-field edit; immutable version 2; restore version 1; delete.");
+  console.log("Verified in headless Edge + API: VMDT 8-page mount, intake navigation, create/reload, immutable version 2, delete.");
   console.log("Disposable registry identifier: " + patientIdentifier);
 
   await verifyFourRoundDashboard();

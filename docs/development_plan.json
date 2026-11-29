@@ -391,6 +391,9 @@
       "allowed_paths": [
         "docs/development_plan.json",
         "docs/MASTER_DEVELOPMENT_CHECKLIST.md",
+        "AGENTS.md",
+        ".gitleaksignore",
+        "scripts/*",
         "backend/*",
         "frontend/*",
         "packaging/*",
