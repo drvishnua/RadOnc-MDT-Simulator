@@ -248,7 +248,11 @@ def derive_or_verify_staging(case: SyntheticCase, role_id: str = "") -> dict[str
 def _extract_tumor_size(text: str) -> float | None:
     """Extract primary tumor size in cm from clinical description, handling 2D/3D dimensions."""
     # Matches 2D or 3D dimension patterns like '2x1 cm', '2 x 1 cm', '2.5 x 3.0 cm', '20 x 15 mm'
-    m_dim = re.search(r'(\d+(?:\.\d+)?)\s*(?:x|\*|\sby\s)\s*(\d+(?:\.\d+)?)(?:\s*(?:x|\*|\sby\s)\s*(\d+(?:\.\d+)?))?\s*(?:cm|mm)\b', text, re.IGNORECASE)
+    m_dim = re.search(
+        r"\b(\d{1,3}(?:\.\d{1,2})?)(?:\s{0,2}[x*]\s{0,2}|\s+by\s+)(\d{1,3}(?:\.\d{1,2})?)(?:(?:\s{0,2}[x*]\s{0,2}|\s+by\s+)(\d{1,3}(?:\.\d{1,2})?))?\s{0,2}(?:cm|mm)\b",
+        text,
+        re.IGNORECASE,
+    )
     if m_dim:
         dims = [float(x) for x in m_dim.groups() if x is not None]
         unit = 'mm' if 'mm' in m_dim.group(0).lower() else 'cm'
@@ -256,14 +260,14 @@ def _extract_tumor_size(text: str) -> float | None:
         return round(max_dim / 10.0, 1) if unit == 'mm' else max_dim
 
     # Matches single dimension patterns like '3.2 cm', '3.5cm', '25 mm', '2 cm'
-    m_cm = re.search(r'(?:lesion|tumor|mass|ulceroproliferative|growth)?\s*(\d+(?:\.\d+)?)\s*(?:cm)\b', text, re.IGNORECASE)
+    m_cm = re.search(r"\b(\d{1,3}(?:\.\d{1,2})?)\s{0,2}cm\b", text, re.IGNORECASE)
     if m_cm:
         try:
             return float(m_cm.group(1))
         except ValueError:
             pass
 
-    m_mm = re.search(r'(\d+(?:\.\d+)?)\s*(?:mm)\b', text, re.IGNORECASE)
+    m_mm = re.search(r"\b(\d{1,4}(?:\.\d{1,2})?)\s{0,2}mm\b", text, re.IGNORECASE)
     if m_mm:
         try:
             return round(float(m_mm.group(1)) / 10.0, 1)
@@ -322,9 +326,17 @@ def _extract_node_details(text: str, primary_laterality: str = "unspecified") ->
             node_info["count"] = int(count_m.group(1))
 
         # Size of lymph node: matches '1x1 cm lymph node' or '4.2 cm right level II lymph node'
-        size_m = re.search(r'(\d+(?:\.\d+)?)\s*(?:x\s*\d+(?:\.\d+)?\s*)?(?:cm|mm)\s+(?:[\w-]+\s+){0,4}?(?:lymph\s*nodes?|nodes?|cervical)', pos_text, re.IGNORECASE)
+        size_m = re.search(
+            r"\b(\d{1,3}(?:\.\d{1,2})?)\s{0,2}(?:x\s{0,2}\d{1,3}(?:\.\d{1,2})?\s{0,2})?(?:cm|mm)\s+(?:[a-z0-9-]{1,20}\s+){0,4}(?:lymph\s+nodes?|nodes?|cervical)",
+            pos_text,
+            re.IGNORECASE,
+        )
         if not size_m:
-            size_m = re.search(r'(?:node|lymph node|adenopathy)[^\.\n,;]*?(\d+(?:\.\d+)?)\s*(?:cm|mm)', pos_text, re.IGNORECASE)
+            size_m = re.search(
+                r"\b(?:node|lymph node|adenopathy)[^\.\n,;]{0,40}?\b(\d{1,3}(?:\.\d{1,2})?)\s{0,2}(?:cm|mm)\b",
+                pos_text,
+                re.IGNORECASE,
+            )
         if size_m:
             val = float(size_m.group(1))
             node_info["size_cm"] = val if "cm" in size_m.group(0).lower() else round(val / 10.0, 1)
@@ -538,12 +550,12 @@ def _extract_prognostic_factors(
             missing.append("HER2 status for AJCC 8th Breast Prognostic Staging.")
 
     elif site_key == "prostate":
-        psa_m = re.search(r"\bpsa\s*(?:of|=|:)?\s*(\d+(?:\.\d+)?)", text, re.IGNORECASE)
+        psa_m = re.search(r"\bpsa(?:\s+of|\s{0,2}[=:])?\s{1,3}(\d{1,4}(?:\.\d{1,2})?)", text, re.IGNORECASE)
         psa = float(psa_m.group(1)) if psa_m else None
         gg_m = re.search(r"\bgrade\s*group\s*([1-5])\b|\bgg\s*([1-5])\b", text, re.IGNORECASE)
         gg = int(gg_m.group(1) or gg_m.group(2)) if gg_m else None
         if gg is None:
-            gl_m = re.search(r"\bgleason\s*(?:score)?\s*(\d)\s*\+\s*(\d)", text, re.IGNORECASE)
+            gl_m = re.search(r"\bgleason(?:\s+score)?\s{1,3}(\d)\s{0,2}\+\s{0,2}(\d)", text, re.IGNORECASE)
             if gl_m:
                 a, b = int(gl_m.group(1)), int(gl_m.group(2))
                 tot = a + b
@@ -665,14 +677,14 @@ def _derive_t_stage(
                 re.IGNORECASE,
             )
             post_neg_re = re.compile(
-                r"^\s*(?:extension|involvement|invasion)?\s*(?::|is|are|was|were)?\s*(?:absent|none|negative|excluded|ruled\s+out|not\s+(?:present|seen|identified))\b",
+                r"^(?:(?:extension|involvement|invasion)\s{0,2})?(?:(?::|is|are|was|were)\s{0,2})?(?:absent|none|negative|excluded|ruled\s+out|not\s+(?:present|seen|identified))\b",
                 re.IGNORECASE,
             )
             for term in terms:
                 for m in re.finditer(re.escape(term), lower_text):
                     # Check preceding clause up to 60 chars (stopping at punctuation/clause breaks)
                     prefix = re.split(r"[,;.]", lower_text[max(0, m.start() - 60) : m.start()])[-1]
-                    suffix = re.split(r"[,;.]", lower_text[m.end() : min(len(lower_text), m.end() + 30)])[0]
+                    suffix = re.split(r"[,;.]", lower_text[m.end() : min(len(lower_text), m.end() + 30)])[0].strip()
                     if not neg_re.search(prefix) and not post_neg_re.search(suffix):
                         return True
             return False
