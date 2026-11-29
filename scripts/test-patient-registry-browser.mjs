@@ -455,12 +455,12 @@ try {
 
 
   await waitForExpression(
-    "!!document.querySelector('#root') && document.body.innerText.includes('Enter MDT Hall')",
+    "!!document.querySelector('#root') && document.body.innerText.includes('Submit Case')",
     "React application mount on Page 1 Hall"
   );
-  await clickButton("Enter MDT Hall");
+  await clickButton("Submit Case");
   await waitForExpression(
-    "document.body.innerText.includes('Case Intake') || document.body.innerText.includes('Primary Site')",
+    "document.body.innerText.includes('Case Details') || document.body.innerText.includes('Primary Site')",
     "Page 2 Case Intake navigation"
   );
 

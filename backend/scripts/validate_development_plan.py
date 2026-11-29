@@ -110,6 +110,9 @@ STEP_ALLOWED_PATHS = {
     "RELEASE": (
         "docs/development_plan.json",
         "docs/MASTER_DEVELOPMENT_CHECKLIST.md",
+        "AGENTS.md",
+        ".gitleaksignore",
+        "scripts/*",
         "backend/*",
         "frontend/*",
         "packaging/*",
