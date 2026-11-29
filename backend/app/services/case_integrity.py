@@ -1064,7 +1064,12 @@ def _strip_trial_eligibility_tnm(text: str) -> str:
 
 def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[str, Any]) -> list[str]:
     """Flag generated assertions that lack a corresponding structured source field."""
-    text = " ".join(_flatten_strings(generated_payload))
+    audit_payload = (
+        {k: v for k, v in generated_payload.items() if k != "citations"}
+        if isinstance(generated_payload, dict)
+        else generated_payload
+    )
+    text = " ".join(_flatten_strings(audit_payload))
     tnm_audit_text = _strip_trial_eligibility_tnm(text)
     flags: list[str] = _source_laterality_integrity_warnings(case.case_summary)
     source_text = case.case_summary.casefold()
@@ -1410,7 +1415,7 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         r"\b(?:node[- ]negative|no (?:regional )?nodal (?:disease|involvement)|negative (?:regional )?nodes?)\b",
         re.IGNORECASE,
     )
-    generated_node_negative = _unqualified_matches(node_negative_pattern, text)
+    generated_node_negative = _unqualified_matches(node_negative_pattern, tnm_audit_text)
     n_state = case.clinical_field_states.get("clinical_n_stage")
     supported_n_source = (
         str(case.clinical_n_stage)
@@ -1524,14 +1529,27 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         )
         if item
     )
-    # Normalize "HER2-negative" / "ER-positive" etc. so "HER2-" and "HER2-negative" match equivalently
-    def _norm_biomarker_source(src: str) -> str:
-        out = re.sub(r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[- ]?negative\b", r"\g<0> \1-", src, flags=re.IGNORECASE)
+    # Normalize hyphen/slash/space variants so "ER/PR positive", "ER-positive",
+    # "PR positive", "ER+" and "HER2-negative"/"HER2-" all match equivalently.
+    def _norm_biomarker_text(src: str) -> str:
+        out = re.sub(
+            r"\bER\s*/\s*PR\s*[- ]?(positive|negative|[+-])\b",
+            r"ER \1 PR \1",
+            src,
+            flags=re.IGNORECASE,
+        )
+        out = re.sub(
+            r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[-/]\s*(positive|negative|high|low)\b",
+            r"\1 \2",
+            out,
+            flags=re.IGNORECASE,
+        )
+        out = re.sub(r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[- ]?negative\b", r"\g<0> \1-", out, flags=re.IGNORECASE)
         out = re.sub(r"\b(p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*[- ]?positive\b", r"\g<0> \1+", out, flags=re.IGNORECASE)
         return out
 
     unsupported_pathology = _unsupported_matches(
-        pathology_pattern, text, _norm_biomarker_source(pathology_source)
+        pathology_pattern, _norm_biomarker_text(text), _norm_biomarker_text(pathology_source)
     )
     if unsupported_pathology:
         flags.append(

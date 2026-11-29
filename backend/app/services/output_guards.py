@@ -133,20 +133,34 @@ def ensure_r2_peer_engagement(payload: dict[str, Any], peers: list[dict[str, Any
     peer_src = str(chosen_peer.get("source") or chosen_peer.get("role") or "peer").strip()
     peer_opt = str(
         chosen_peer.get("preferred_educational_option")
+        or chosen_peer.get("simplified_conclusion")
         or chosen_peer.get("provisional_conclusion")
+        or chosen_peer.get("spoken_statement")
         or ""
     ).strip()[:140]
 
     if peer_pos and peer_pos != own_pos:
-        challenges.append(
-            f"Challenges {peer_src} ({peer_pos}) perspective regarding option '{peer_opt}' "
-            "pending missing diagnostic/staging prerequisites."
-        )
+        if peer_opt:
+            challenges.append(
+                f"Challenges {peer_src} ({peer_pos}) perspective regarding option '{peer_opt}' "
+                "pending missing diagnostic/staging prerequisites."
+            )
+        else:
+            challenges.append(
+                f"Challenges {peer_src} ({peer_pos}) perspective "
+                "pending missing diagnostic/staging prerequisites."
+            )
         payload["substantive_challenges"] = challenges
     else:
-        agreements.append(
-            f"Agrees with {peer_src} ({peer_pos or 'peer'}) on key clinical priorities "
-            f"while preserving case-specific prerequisites: '{peer_opt}'."
-        )
+        if peer_opt:
+            agreements.append(
+                f"Agrees with {peer_src} ({peer_pos or 'peer'}) on key clinical priorities "
+                f"while preserving case-specific prerequisites: '{peer_opt}'."
+            )
+        else:
+            agreements.append(
+                f"Agrees with {peer_src} ({peer_pos or 'peer'}) on key clinical priorities "
+                "while preserving case-specific prerequisites."
+            )
         payload["agreements"] = agreements
     return payload

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
 from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL
+from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_NUM_CTX
 from app.round_schemas import (
     AdversarialContributionDraft,
     AdversarialSourceOpinionReviewsRepairDraft,
@@ -24,27 +25,18 @@ from app.services.ollama import AgentGenerationError, OllamaUnavailable
 
 T = TypeVar("T", bound=BaseModel)
 
+logger = logging.getLogger(__name__)
+
 # Large structured R2/R3 prompts can exceed four minutes on CPU-only hosts.
 # Keep the request bounded while allowing slower local inference to finish.
 GENERATION_REQUEST_TIMEOUT_SECONDS = 600.0
 
 
 def _context_window_for_schema(schema_type: type[BaseModel]) -> int:
-    """Give R3 extra context for its source-linked peer review and JSON output."""
+    """Ensure Stage 2-4 calls always receive at least OLLAMA_NUM_CTX (default 8192)."""
     if schema_type is AdversarialContributionDraft:
-        return 8192
-    return (
-        6144
-        if schema_type
-        in (
-            RoundContributionDraft,
-            Round2ContributionDraft,
-            Round2SourceOpinionResponsesRepairDraft,
-            AdversarialSourceOpinionReviewsRepairDraft,
-            RoundTextRepairDraft,
-        )
-        else 4096
-    )
+        return max(OLLAMA_NUM_CTX, 8192)
+    return OLLAMA_NUM_CTX
 
 
 async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: int) -> T:
@@ -57,6 +49,7 @@ async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: in
         "Ground your reasoning in your role's perspective, challenge peer assumptions constructively, and cite verified evidence using exact [source_id: ...] tags when provided. "
         "Be concise and return only a JSON object that validates against the supplied schema."
     )
+    num_ctx = _context_window_for_schema(schema_type)
     request_body = {
         "model": OLLAMA_MODEL,
         "system": system,
@@ -68,7 +61,7 @@ async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: in
         "options": {
             "temperature": 0.1,
             "num_predict": max_tokens,
-            "num_ctx": _context_window_for_schema(schema_type),
+            "num_ctx": num_ctx,
         },
     }
     try:
@@ -79,6 +72,15 @@ async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: in
             response = await client.post("/api/generate", json=request_body)
             response.raise_for_status()
             payload = response.json()
+            prompt_tokens = payload.get("prompt_eval_count")
+            if isinstance(prompt_tokens, int) and prompt_tokens >= num_ctx - 64:
+                logger.warning(
+                    "Ollama prompt_tokens (%d) approached/exceeded num_ctx (%d) for %s (model=%s); context truncation may occur.",
+                    prompt_tokens,
+                    num_ctx,
+                    schema_type.__name__,
+                    OLLAMA_MODEL,
+                )
             record_current_telemetry(payload)
     except (httpx.HTTPError, ValueError) as exc:
         raise OllamaUnavailable("The local Ollama service could not complete this MDT round.") from exc

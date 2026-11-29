@@ -88,27 +88,20 @@ def reconcile_chair_report_draft(
     minority_views: list[str] = []
     for row, result in r3:
         position = result.get("position")
-        if position and position != "insufficient_information" and position != modal_position:
+        stance_status = str(result.get("stance_status") or "").strip().lower()
+        is_non_modal = bool(
+            position
+            and position != "insufficient_information"
+            and (modal_position is None or position != modal_position)
+        )
+        is_dissent = stance_status == "dissent"
+        if is_non_modal or is_dissent:
             agent = row.get("agent_id", "unknown role")
             role = row.get("agent_name", "Role")
-            conclusion = result.get("provisional_conclusion", "")
+            conclusion = result.get("simplified_conclusion") or result.get("provisional_conclusion") or ""
             minority_views.append(
-                f"{agent} — {role} ({position}): {_compact(conclusion, 300)}"
+                f"{agent} — {role} ({position or stance_status}): {_compact(conclusion, 300)}"
             )
-    if not minority_views:
-        for row, result in r1:
-            position = result.get("position")
-            if (
-                position
-                and position != "insufficient_information"
-                and modal_position is not None
-                and position != modal_position
-            ):
-                minority_views.append(
-                    f"{row.get('agent_id', 'unknown role')} — "
-                    f"{row.get('agent_name', 'Role')} ({position}, Round 1): "
-                    f"{_compact(result.get('provisional_conclusion', ''), 300)}"
-                )
     minority_views = minority_views[: len(PARTICIPATING_AGENT_PROFILES)]
 
     unresolved: list[str] = [
@@ -377,9 +370,22 @@ def reconcile_chair_report_draft(
             seen_resolved_keys.add(r_key)
             reconciled_flags.append(item)
 
-    resolved_agents = {item.agent_id.strip().upper() for item in reconciled_flags}
+    resolved_agent_tokens = {
+        tok.strip().upper()
+        for item in reconciled_flags
+        for tok in re.split(r"[,;/&\s]+", item.agent_id)
+        if tok.strip()
+    }
+    resolved_text_blob = " ".join(
+        f"{item.issue} {item.resolution}".casefold() for item in reconciled_flags
+    )
     for norm_key, (aid, issue_text) in open_flags_by_key.items():
-        if aid.upper() not in resolved_agents and norm_key not in seen_resolved_keys:
+        issue_words = {w for w in norm_key.split() if len(w) >= 5}
+        already_covered_by_text = bool(
+            issue_words
+            and sum(1 for w in issue_words if w in resolved_text_blob) >= max(2, len(issue_words) // 2)
+        )
+        if aid.upper() not in resolved_agent_tokens and norm_key not in seen_resolved_keys and not already_covered_by_text:
             seen_resolved_keys.add(norm_key)
             reconciled_flags.append(
                 ResolvedRedFlag(
@@ -408,34 +414,52 @@ def reconcile_chair_report_draft(
         surg_card = _compact(draft.summary_cards.surgical_plan or so_summary, 580) or "Review Surgical Oncology operative assessment."
         if any(k in surg_card.lower() for k in ("whole breast irradiation", "wbi", "hypofractionation", "gy/")) and so_summary:
             surg_card = _compact(so_summary, 580)
-        if rad_card.strip().lower()[:80] == sys_card.strip().lower()[:80] and mo_summary:
+        if (rad_card.strip().lower()[:60] == sys_card.strip().lower()[:60] or not any(k in sys_card.lower() for k in ("chemo", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy"))) and mo_summary:
             sys_card = _compact(mo_summary, 580)
-        if surg_card.strip().lower()[:80] in (rad_card.strip().lower()[:80], sys_card.strip().lower()[:80]) and so_summary:
+        if (surg_card.strip().lower()[:60] in (rad_card.strip().lower()[:60], sys_card.strip().lower()[:60]) or not any(k in surg_card.lower() for k in ("surg", "resect", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin"))) and so_summary:
             surg_card = _compact(so_summary, 580)
         cons_pct = draft.summary_cards.consensus_percent if draft.summary_cards.consensus_percent is not None else derived_consensus_pct
         if r3_conditional > r3_supports and cons_pct == 100:
             cons_pct = derived_consensus_pct
         summary_cards = ChairSummaryCards(
-            radiation_plan=rad_card,
-            systemic_therapy=sys_card,
-            surgical_plan=surg_card,
+            radiation_plan=re.sub(r"<br\s*/?>", "\n", rad_card, flags=re.IGNORECASE),
+            systemic_therapy=re.sub(r"<br\s*/?>", "\n", sys_card, flags=re.IGNORECASE),
+            surgical_plan=re.sub(r"<br\s*/?>", "\n", surg_card, flags=re.IGNORECASE),
             consensus_percent=cons_pct,
         )
     else:
         summary_cards = ChairSummaryCards(
-            radiation_plan=_compact(ro_summary, 580) or "Review Radiation Oncology consensus recommendations.",
-            systemic_therapy=_compact(mo_summary, 580) or "Review Medical Oncology systemic therapy plan.",
-            surgical_plan=_compact(so_summary, 580) or "Review Surgical Oncology operative assessment.",
+            radiation_plan=re.sub(r"<br\s*/?>", "\n", _compact(ro_summary, 580) or "Review Radiation Oncology consensus recommendations.", flags=re.IGNORECASE),
+            systemic_therapy=re.sub(r"<br\s*/?>", "\n", _compact(mo_summary, 580) or "Review Medical Oncology systemic therapy plan.", flags=re.IGNORECASE),
+            surgical_plan=re.sub(r"<br\s*/?>", "\n", _compact(so_summary, 580) or "Review Surgical Oncology operative assessment.", flags=re.IGNORECASE),
             consensus_percent=derived_consensus_pct,
         )
 
-    if draft.primary_recommendation:
+    if draft.primary_recommendation and (draft.clinical_rationale_synthesis or draft.clinical_rationale):
+        if r3_supports == total_r3 and total_r3 > 0:
+            consensus_status = "consensus"
+        elif r3_supports + r3_conditional > 0:
+            consensus_status = "qualified_consensus"
+        elif sum(final_counts.values()) > 0:
+            consensus_status = "no_consensus"
+    elif draft.primary_recommendation:
         if r3_conditional > r3_supports or 50 <= summary_cards.consensus_percent < 85:
             consensus_status = "qualified_consensus"
         elif summary_cards.consensus_percent >= 85:
             consensus_status = "consensus"
         elif sum(final_counts.values()) > 0:
             consensus_status = "no_consensus"
+
+    def _br_to_nl(val: str) -> str:
+        return re.sub(r"<br\s*/?>", "\n", val, flags=re.IGNORECASE)
+
+    chair_conclusion = _br_to_nl(chair_conclusion)
+    primary_rec = _br_to_nl(primary_rec)
+    rationale_text = _br_to_nl(rationale_text)
+    rationale_synth = _br_to_nl(rationale_synth)
+    overall = _br_to_nl(overall)
+    dissent_alt = [_br_to_nl(v) for v in dissent_alt]
+    follow_up_steps = [_br_to_nl(v) for v in follow_up_steps]
 
     return FinalMDTReport(
         run_id=run_id,

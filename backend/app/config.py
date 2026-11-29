@@ -25,6 +25,7 @@ class AppSettings(BaseModel):
     app_version: str = Field(default="0.1.0", min_length=1, max_length=40)
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", min_length=1)
     ollama_model: str = Field(default="qwen3.5:4b", min_length=1, max_length=120)
+    ollama_num_ctx: int = Field(default=8192, ge=4096, le=16384)
     agent_concurrency: int = Field(default=4, ge=1, le=6)
     cors_origins: list[str] = Field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS), min_length=1)
     circuit_breaker_threshold: int = Field(default=5, ge=1, le=49)
@@ -62,6 +63,8 @@ class AppSettings(BaseModel):
     def from_env(cls) -> "AppSettings":
         raw_concurrency = os.getenv("RADONC_AGENT_CONCURRENCY", "4").strip()
         raw_threshold = os.getenv("RADONC_CIRCUIT_BREAKER_THRESHOLD", "5").strip()
+        raw_num_ctx = os.getenv("RADONC_OLLAMA_NUM_CTX", "8192").strip()
+        clamped_num_ctx = max(4096, min(16384, int(raw_num_ctx)))
         raw_cors = os.getenv("RADONC_CORS_ORIGINS")
         cors_list = (
             [origin.strip() for origin in raw_cors.split(",") if origin.strip()]
@@ -71,6 +74,7 @@ class AppSettings(BaseModel):
         return cls(
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
             ollama_model=os.getenv("OLLAMA_MODEL", "qwen3.5:4b"),
+            ollama_num_ctx=clamped_num_ctx,
             agent_concurrency=int(raw_concurrency),
             cors_origins=cors_list,
             circuit_breaker_threshold=int(raw_threshold),
@@ -86,6 +90,7 @@ APP_NAME = settings.app_name
 APP_VERSION = settings.app_version
 OLLAMA_BASE_URL = settings.ollama_base_url
 OLLAMA_MODEL = settings.ollama_model
+OLLAMA_NUM_CTX = settings.ollama_num_ctx
 # Keep the default at one until the local Ollama parallel benchmark demonstrates
 # a reliable throughput improvement on the target GPU.
 RADONC_AGENT_CONCURRENCY = settings.agent_concurrency

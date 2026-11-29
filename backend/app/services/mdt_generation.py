@@ -200,7 +200,65 @@ async def generate_debate_contribution(
         else ""
     )
     filtered_peers = [p for p in peers if str(p.get("role_id") or p.get("agent_id") or "") != aid]
-    prompt = (
+    if is_digest_mode:
+        compact_digest = [
+            {
+                "agent_id": item.get("agent_id"),
+                "position": item.get("position"),
+                "conclusion": _compact(str(item.get("simplified_conclusion") or ""), 110),
+                "red_flag": bool(item.get("red_flag")),
+                **(
+                    {"red_flag_reason": _compact(str(item.get("red_flag_reason") or ""), 120)}
+                    if item.get("red_flag") and item.get("red_flag_reason")
+                    else {}
+                ),
+            }
+            for item in (round_digest or [])[:20]
+            if isinstance(item, dict) and str(item.get("agent_id") or "") != aid
+        ]
+        compact_peers = [
+            {
+                "role": p.get("role"),
+                "position": p.get("position"),
+                "conclusion": _compact(str(p.get("conclusion") or ""), 130),
+                "educational_option": _compact(str(p.get("educational_option") or ""), 110),
+            }
+            for p in filtered_peers[:4]
+        ]
+        prompt = (
+            persona_reinforcement
+            + "ROUND 2 — STRUCTURED MDT DEBATE. Engage directly with peers by exact role name without repeating transcripts. "
+            "ABSENT-IS-NOT-UNMET: missing or undocumented prerequisites are 'unknown' or 'not supplied', never 'unmet' or 'not met'. "
+            "Do not invent facts, stage, or [source_id: ...] tags not present in RETRIEVED EVIDENCE PASSAGES. "
+            "Preserve conditionality; never convert conditional positions into unconditional support.\n"
+            + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
+                profile,
+                available_resources=list(case.resource_context or []),
+                unavailable_resources=list(getattr(case, "unavailable_resources", None) or []),
+            )
+            + f"\nROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
+            + __import__("app.services.ollama", fromlist=["build_compact_case_fact_sheet"]).build_compact_case_fact_sheet(case)
+            + "\nSETTLED STAGE MANDATE: The staging is already audited and locked. Focus on treatment strategy, evidence, toxicity, OAR safety, resources, and patient outcomes. "
+            + (
+                "Only raise a staging-related red_flag=true if a severe, newly noticed clinical contradiction exists in the raw case text.\n"
+                if profile.get("agent_id") in ("SO-01", "SG-05")
+                else "Do NOT raise staging-related red_flag=true or debate TNM/stage group.\n"
+            )
+            + "\nYOUR ROUND-1 POSITION:\n"
+            + json.dumps(own, ensure_ascii=False, separators=(",", ":"))
+            + "\nCOMPACT ROUND-1 DIGEST:\n"
+            + json.dumps(compact_digest, ensure_ascii=False, separators=(",", ":"))
+            + "\nSELECTED PEER POSITIONS:\n"
+            + json.dumps(compact_peers, ensure_ascii=False, separators=(",", ":"))
+            + (
+                "\nFULL AUDITOR CROSS-EXAMINATION MANDATE (ROUND 2): Perform your complete quantitative, safety, evidence, equity, or safeguarding audit against peers' Round 1 positions. Raise red_flag=true with red_flag_reason if any unsafe dose, resource barrier, or unverified claim appears.\n"
+                if profile.get("agent_id") in {"RO-09", "RO-10", "MO-07", "SO-08", "SG-02", "SG-03", "SG-05", "SV-02"}
+                else ""
+            )
+            + "\nReturn ONLY valid JSON matching the schema, populating spoken_statement, simplified_conclusion, citations, red_flag, red_flag_reason, and stance_status ('refined'|'concur'|'dissent')."
+        )
+    if not is_digest_mode:
+        prompt = (
         persona_reinforcement
         + "ROUND 2 — STRUCTURED MDT DEBATE. You are the role below. First inspect the "
         "verbatim case summary for each explicitly attributed opinion, its proposed option, "
@@ -321,7 +379,7 @@ async def generate_debate_contribution(
         try:
             from app.services.evidence_retrieval import get_evidence_retrieval_engine
             engine = get_evidence_retrieval_engine()
-            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
+            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=2 if is_digest_mode else 3)
             evidence_context = engine.format_prompt_injection(passages)
             if evidence_context:
                 prompt += f"\n\n{evidence_context}"
@@ -743,7 +801,67 @@ async def generate_adversarial_contribution(
         else ""
     )
     filtered_peers = [p for p in peers if str(p.get("role_id") or p.get("agent_id") or "") != aid]
-    prompt = (
+    if is_digest_mode:
+        compact_r3_digest = [
+            {
+                "agent_id": item.get("agent_id"),
+                "position": item.get("position"),
+                "conclusion": _compact(str(item.get("simplified_conclusion") or ""), 110),
+                "red_flag": bool(item.get("red_flag")),
+                **(
+                    {"red_flag_reason": _compact(str(item.get("red_flag_reason") or ""), 120)}
+                    if item.get("red_flag") and item.get("red_flag_reason")
+                    else {}
+                ),
+            }
+            for item in (round_digest or [])[:20]
+            if isinstance(item, dict) and str(item.get("agent_id") or "") != aid
+        ]
+        compact_r3_own = {
+            "round1_position": own.get("round1_position"),
+            "round2_position": own.get("round2_position"),
+            "round2_conclusion": _compact(str(own.get("round2_conclusion") or ""), 180),
+            "round2_response": _compact(str(own.get("round2_response") or ""), 240),
+        }
+        compact_r3_peers = [
+            {
+                "source": p.get("source"),
+                "role": p.get("role"),
+                "position": p.get("position"),
+                "conclusion": _compact(str(p.get("conclusion") or ""), 130),
+                "challenges": p.get("challenges", [])[:1],
+            }
+            for p in filtered_peers[:4]
+        ]
+        prompt = (
+            persona_reinforcement
+            + "ROUND 3 — ADVERSARIAL REVIEW. Educational simulation only; do not invent facts or citations. "
+            "ABSENT-IS-NOT-UNMET: missing or undocumented prerequisites are 'unknown' or 'not supplied', never 'unmet' or 'not met'. "
+            "Challenge any unsupported assumptions, OAR/toxicity hazards, feasibility barriers, or equity gaps in peer Round 2 positions.\n"
+            + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
+                profile,
+                available_resources=list(case.resource_context or []),
+                unavailable_resources=list(getattr(case, "unavailable_resources", None) or []),
+            )
+            + f"\nROLE: {profile['name']}\nMANDATE: {profile.get('prompt') or profile['mandate']}\n"
+            + __import__("app.services.ollama", fromlist=["build_compact_case_fact_sheet"]).build_compact_case_fact_sheet(case)
+            + "\nSETTLED STAGE MANDATE: The staging is already audited and locked. Focus on treatment strategy, evidence, toxicity, OAR safety, resources, and patient outcomes. "
+            + (
+                "Only raise a staging-related red_flag=true if a severe, newly noticed clinical contradiction exists in the raw case text.\n"
+                if profile.get("agent_id") in ("SO-01", "SG-05")
+                else "Do NOT raise staging-related red_flag=true or debate TNM/stage group.\n"
+            )
+            + "\nYOUR OWN R1/R2 RECORD:\n"
+            + json.dumps(compact_r3_own, ensure_ascii=False, separators=(",", ":"))
+            + "\nCOMPACT ROUND-2 DIGEST:\n"
+            + json.dumps(compact_r3_digest, ensure_ascii=False, separators=(",", ":"))
+            + "\nSELECTED R2 PEER SAMPLE:\n"
+            + json.dumps(compact_r3_peers, ensure_ascii=False, separators=(",", ":"))
+            + "\nCONCISE CONCURRENCE RULE (STAGE 3): If your position is unchanged and your concerns are already resolved, set stance_status='concur' and emit a crisp 1-2 sentence concurrence in spoken_statement; elaborate in 1-2 paragraphs ONLY if refining your stance (stance_status='refined') or lodging an explicit dissent for the Chair (stance_status='dissent'), raising red_flag=true if critical risk remains unresolved.\n"
+            + "\nReturn ONLY valid JSON matching the schema."
+        )
+    if not is_digest_mode:
+        prompt = (
         persona_reinforcement
         + "ROUND 3 — ADVERSARIAL REVIEW. Educational simulation only; do not give a treatment "
         "instruction or invent facts/evidence. ABSENT-IS-NOT-UNMET RULE: a missing or undocumented "
@@ -946,7 +1064,7 @@ async def generate_adversarial_contribution(
         try:
             from app.services.evidence_retrieval import get_evidence_retrieval_engine
             engine = get_evidence_retrieval_engine()
-            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=3)
+            passages = engine.retrieve_evidence_for_role(profile.get("agent_id", ""), case, limit=2 if is_digest_mode else 3)
             evidence_context = engine.format_prompt_injection(passages)
             if evidence_context:
                 prompt += f"\n\n{evidence_context}"

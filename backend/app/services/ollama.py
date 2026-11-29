@@ -22,7 +22,7 @@ from app.agent_schemas import (
     EvidenceClaim,
     EvidenceSource,
 )
-from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL
+from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_NUM_CTX
 from app.schemas import SyntheticCase
 from app.services import evidence_retrieval, reference_catalogue
 from app.services.case_integrity import audit_unverified_case_claims, build_case_prompt_context, build_source_case_facts
@@ -338,7 +338,7 @@ async def generate_agent_assessment(
         "options": {
             "temperature": 0.4,
             "num_predict": 1800,
-            "num_ctx": 4096,
+            "num_ctx": OLLAMA_NUM_CTX,
         },
     }
 
@@ -350,6 +350,15 @@ async def generate_agent_assessment(
             response = await client.post("/api/generate", json=request_body)
             response.raise_for_status()
             payload = response.json()
+            prompt_tokens = payload.get("prompt_eval_count")
+            if isinstance(prompt_tokens, int) and prompt_tokens >= OLLAMA_NUM_CTX - 64:
+                logger.warning(
+                    "Ollama prompt_tokens (%d) approached/exceeded num_ctx (%d) for %s (model=%s); context truncation may occur.",
+                    prompt_tokens,
+                    OLLAMA_NUM_CTX,
+                    profile.get("agent_id", ""),
+                    OLLAMA_MODEL,
+                )
             record_current_telemetry(payload)
     except (httpx.HTTPError, ValueError) as exc:
         raise OllamaUnavailable("The local Ollama server could not complete the request.") from exc

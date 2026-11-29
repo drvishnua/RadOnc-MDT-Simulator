@@ -1246,7 +1246,14 @@ def ensure_chair_report_completeness(
     # so it must not infer either consensus or no_consensus from their distribution.
     # Keep the positions visible in the attributed history and unresolved notes.
     data["consensus_points"] = []
-    if not (data.get("primary_recommendation") and data.get("clinical_rationale_synthesis")):
+    has_sg07_synthesis = bool(
+        str(data.get("primary_recommendation") or "").strip()
+        and (
+            str(data.get("clinical_rationale_synthesis") or "").strip()
+            or str(data.get("clinical_rationale") or "").strip()
+        )
+    )
+    if not has_sg07_synthesis:
         data["consensus_status"] = "insufficient_information"
         data["chair_conclusion"] = (
             "No treatment recommendation can be made from the supplied case. No proposition-level "
@@ -1254,6 +1261,24 @@ def ensure_chair_report_completeness(
             "structured contributions do not identify a shared proposition. Recorded role positions "
             "are preserved separately for review."
         )
+    else:
+        total_r3 = sum(final_counts.values())
+        r3_supports = final_counts.get("supports", 0)
+        r3_conditional = final_counts.get("conditional", 0)
+        if total_r3 > 0:
+            if r3_supports == total_r3:
+                data["consensus_status"] = "consensus"
+            elif r3_supports + r3_conditional > 0:
+                data["consensus_status"] = "qualified_consensus"
+            else:
+                data["consensus_status"] = "no_consensus"
+        if not str(data.get("chair_conclusion") or "").strip():
+            data["chair_conclusion"] = str(
+                data.get("primary_recommendation")
+                or data.get("clinical_rationale_synthesis")
+                or data.get("clinical_rationale")
+                or ""
+            ).strip()
 
     for field, limit in SECTION_LIMITS.items():
         data[field] = _unique(data.get(field) or [], limit)
@@ -1563,10 +1588,21 @@ def ensure_chair_report_completeness(
         "Consent, patient preferences, safeguarding, and documentation require qualified review in any real setting.",
         "No real-patient data should be entered into this educational workflow.",
     ]
-    data["evidence_limitations"] = _unique(
+    evidence_connected = bool(data.get("evidence_retrieval_connected"))
+    base_evidence_limitations = (
         [
+            "Retrieved medical-library passages were injected for non-exempt roles; all citations remain subject to qualified clinician verification.",
+            "Clinical accuracy and guideline concordance have not been evaluated.",
+        ]
+        if evidence_connected
+        else [
             "Evidence retrieval and citation verification are not connected.",
             "Clinical accuracy and guideline concordance have not been evaluated.",
+        ]
+    )
+    data["evidence_limitations"] = _unique(
+        [
+            *base_evidence_limitations,
             *evidence_items,
         ],
         SECTION_LIMITS["evidence_limitations"],
@@ -1626,6 +1662,32 @@ def ensure_chair_report_completeness(
         "No case-data integrity flags were recorded in completed role contributions by the deterministic checks that ran. "
         "These checks are limited in scope and do not establish the absence of unsupported claims; manual review remains necessary."
     ]
+
+    def _clean_html_breaks(value: Any) -> Any:
+        if isinstance(value, str):
+            return re.sub(r"<br\s*/?>", "\n", value, flags=re.IGNORECASE)
+        if isinstance(value, list):
+            return [_clean_html_breaks(item) for item in value]
+        if isinstance(value, dict):
+            return {k: _clean_html_breaks(v) for k, v in value.items()}
+        return value
+
+    for text_field in (
+        "chair_conclusion",
+        "primary_recommendation",
+        "clinical_rationale",
+        "clinical_rationale_synthesis",
+        "overall_educational_synthesis",
+        "chair_reflection",
+        "summary_cards",
+        "dissenting_views",
+        "dissenting_alternative_views",
+        "resolved_red_flags",
+        "follow_up_plan",
+        "follow_up_plan_next_steps",
+    ):
+        if text_field in data and data[text_field] is not None:
+            data[text_field] = _clean_html_breaks(data[text_field])
 
     validate_consensus_points(data)
     return FinalMDTReport.model_validate(data)

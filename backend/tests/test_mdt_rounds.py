@@ -2947,13 +2947,14 @@ print(json.dumps({
 
 
 def test_r2_and_r3_use_larger_context_without_changing_chair_default():
+    from app.config import OLLAMA_NUM_CTX
     from app.round_schemas import AdversarialContributionDraft, FinalReportDraft, Round2ContributionDraft, RoundContributionDraft
     from app.services.mdt_generation import _context_window_for_schema
 
-    assert _context_window_for_schema(RoundContributionDraft) == 6144
-    assert _context_window_for_schema(Round2ContributionDraft) == 6144
-    assert _context_window_for_schema(AdversarialContributionDraft) == 8192
-    assert _context_window_for_schema(FinalReportDraft) == 4096
+    assert _context_window_for_schema(RoundContributionDraft) == OLLAMA_NUM_CTX
+    assert _context_window_for_schema(Round2ContributionDraft) == OLLAMA_NUM_CTX
+    assert _context_window_for_schema(AdversarialContributionDraft) >= OLLAMA_NUM_CTX
+    assert _context_window_for_schema(FinalReportDraft) == OLLAMA_NUM_CTX
 
 def test_r3_does_not_promote_challenges_using_an_unsupplied_peer_id(monkeypatch):
     from app.round_schemas import AdversarialContributionDraft, SourceOpinionReview
