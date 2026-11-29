@@ -428,30 +428,111 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function buildRoundsPayload(item: ArchivedCase) {
+  const agentLookup = new Map(item.participatingAgents.map((a) => [a.id, a]));
+  return [1, 2, 3, 4]
+    .map((roundNumber) => {
+      const roundMap = item.roundTranscripts?.[roundNumber];
+      if (roundMap && Object.keys(roundMap).length > 0) {
+        return {
+          roundNumber,
+          agents: Object.entries(roundMap).map(([agentId, entry]) => {
+            const meta = agentLookup.get(agentId);
+            return {
+              agentId,
+              name: meta?.name ?? agentId,
+              specialty: meta?.specialty ?? "",
+              status: entry.status ?? "completed",
+              stanceStatus: entry.stanceStatus ?? null,
+              conclusion: entry.conclusion ?? "",
+              statement: entry.statement ?? entry.conclusion ?? "",
+              redFlag: Boolean(entry.redFlag),
+              redFlagReason: entry.redFlagReason ?? null,
+            };
+          }),
+        };
+      }
+      const fallbackAgents = item.participatingAgents
+        .map((a) => {
+          const stmt = a.roundOutputs?.[roundNumber] ?? (roundNumber === 1 ? a.conclusion : "");
+          return {
+            agentId: a.id,
+            name: a.name,
+            specialty: a.specialty,
+            status: a.status,
+            stanceStatus: null,
+            conclusion: a.conclusion,
+            statement: stmt,
+            redFlag: false,
+            redFlagReason: null,
+          };
+        })
+        .filter((a) => Boolean(a.statement));
+      return { roundNumber, agents: fallbackAgents };
+    })
+    .filter((r) => r.agents.length > 0);
+}
+
+export function exportCaseAsJson(item: ArchivedCase): void {
+  const safeCode = (item.caseCode || item.id || "case").replace(/[^a-zA-Z0-9_-]+/g, "-");
+  const fullPayload = {
+    exportedAt: new Date().toISOString(),
+    educational_simulation_only: true,
+    not_a_treatment_instruction: true,
+    caseMetadata: {
+      id: item.id,
+      caseCode: item.caseCode,
+      patientName: item.patientName,
+      ageSex: item.ageSex,
+      primarySite: item.primarySite,
+      diagnosis: item.diagnosis,
+      stage: item.stage,
+      status: item.status,
+      createdAt: item.createdAt,
+      runId: item.runId ?? null,
+    },
+    initialCaseDetails: item.caseSnapshot ?? {},
+    caseAuditDetails: item.auditDetails ?? [],
+    stagingDetails: item.stagingDetails ?? { provisional_stage_label: item.stage },
+    rounds: buildRoundsPayload(item),
+    finalConsensus: {
+      primaryRecommendation: item.primaryRecommendation,
+      consensusPercent: item.consensusPercent,
+      evidenceSummary: item.evidenceSummary,
+      clinicalRationale: item.clinicalRationale,
+      radiationPlan: item.radiationPlan,
+      systemicPlan: item.systemicPlan,
+      surgicalPlan: item.surgicalPlan,
+      specialtyWeighting: item.specialtyWeighting,
+      dissentingViews: item.dissentingViews,
+      resolvedRedFlags: item.resolvedRedFlags ?? [],
+      followUpPlan: item.followUpPlan,
+      chairReport: item.chairReport ?? null,
+    },
+  };
+  const blob = new Blob([JSON.stringify(fullPayload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `virtual-mdt-${safeCode}-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function formatSnapshotValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "Not reported";
+  if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : "None";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
 export function exportCaseAsPdf(
   item: ArchivedCase,
   institutionName: string,
   includeBranding: boolean,
+  mode: "summary" | "complete" = "summary",
 ): void {
-  const html = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>${escapeHtml(item.caseCode)} — Virtual MDT Consensus Report</title>
-  <style>
-    body { font-family: "Segoe UI", system-ui, sans-serif; color: #0f172a; margin: 36px; line-height: 1.5; }
-    .header { border-bottom: 2px solid #0284c7; padding-bottom: 14px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
-    .brand { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #0369a1; font-weight: 700; }
-    h1 { margin: 4px 0 0; font-size: 22px; }
-    .meta { color: #475569; font-size: 13px; margin-top: 4px; }
-    .pill { background: #dcfce7; color: #166534; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; }
-    .card { border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 18px; margin-bottom: 14px; background: #f8fafc; }
-    h2 { font-size: 15px; margin: 0 0 8px; color: #0f172a; }
-    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
-    .footer { margin-top: 24px; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-  </style>
-</head>
-<body>
+  const headerHtml = `
   <div class="header">
     <div>
       ${includeBranding ? `<div class="brand">Virtual MDT • ${escapeHtml(institutionName)}</div>` : ""}
@@ -459,7 +540,9 @@ export function exportCaseAsPdf(
       <div class="meta">${escapeHtml(item.diagnosis)} • ${escapeHtml(item.stage)} • ${escapeHtml(item.createdAt)}</div>
     </div>
     <div class="pill">${item.consensusPercent}% Chair Consensus</div>
-  </div>
+  </div>`;
+
+  const consensusBodyHtml = `
   <div class="card">
     <h2>Primary Recommendation</h2>
     <p>${escapeHtml(item.primaryRecommendation)}</p>
@@ -473,14 +556,165 @@ export function exportCaseAsPdf(
     <div class="card"><h2>Systemic Therapy</h2><p>${escapeHtml(item.systemicPlan)}</p></div>
     <div class="card"><h2>Surgical Plan</h2><p>${escapeHtml(item.surgicalPlan)}</p></div>
     <div class="card"><h2>Follow-Up Plan</h2><ul>${item.followUpPlan.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul></div>
-  </div>
+  </div>`;
+
+  let bodyHtml = `${headerHtml}${consensusBodyHtml}`;
+
+  if (mode === "complete") {
+    const snapshotRows = Object.entries(item.caseSnapshot ?? {})
+      .map(
+        ([k, v]) =>
+          `<tr><th>${escapeHtml(k.replace(/_/g, " "))}</th><td>${escapeHtml(formatSnapshotValue(v))}</td></tr>`,
+      )
+      .join("");
+
+    const auditRows =
+      item.auditDetails && item.auditDetails.length > 0
+        ? item.auditDetails
+            .map((a) => {
+              const resolution = a.markedNA ? "Marked N/A" : a.resolvedValue || "Unresolved";
+              return `<tr><td>${escapeHtml(a.severity.toUpperCase())}</td><td>${escapeHtml(a.domain)}</td><td>${escapeHtml(a.title)}</td><td>${escapeHtml(resolution)}</td></tr>`;
+            })
+            .join("")
+        : `<tr><td colspan="4">No unresolved audit items recorded.</td></tr>`;
+
+    const stagingEntries = Object.entries(
+      item.stagingDetails ?? { provisional_stage_label: item.stage },
+    )
+      .map(
+        ([k, v]) =>
+          `<tr><th>${escapeHtml(k.replace(/_/g, " "))}</th><td>${escapeHtml(formatSnapshotValue(v))}</td></tr>`,
+      )
+      .join("");
+
+    const roundsData = buildRoundsPayload(item);
+    const roundsHtml =
+      roundsData.length > 0
+        ? roundsData
+            .map(
+              (r) => `
+          <div class="round-block">
+            <h3>Round ${r.roundNumber} (${r.agents.length} Statements)</h3>
+            ${r.agents
+              .map(
+                (a) => `
+              <div class="agent-card">
+                <div class="agent-head">
+                  <strong>${escapeHtml(a.agentId)} • ${escapeHtml(a.name)}</strong>
+                  <span>${escapeHtml(a.specialty)}${a.stanceStatus ? ` • ${escapeHtml(a.stanceStatus)}` : ""}${a.redFlag ? " • RED FLAG" : ""}</span>
+                </div>
+                ${a.conclusion && a.conclusion !== a.statement ? `<div class="agent-conc"><em>Summary:</em> ${escapeHtml(a.conclusion)}</div>` : ""}
+                <p class="agent-stmt">${escapeHtml(a.statement || a.conclusion || "No statement recorded.")}</p>
+                ${a.redFlag && a.redFlagReason ? `<div class="red-flag">Red Flag: ${escapeHtml(a.redFlagReason)}</div>` : ""}
+              </div>`,
+              )
+              .join("")}
+          </div>`,
+            )
+            .join("")
+        : `<p>No per-round statements recorded.</p>`;
+
+    const weightingRows = item.specialtyWeighting
+      .map(
+        (w) =>
+          `<tr><td>${escapeHtml(w.team)}</td><td>${w.weight}%</td><td>${escapeHtml(w.rationale ?? "")}</td></tr>`,
+      )
+      .join("");
+
+    const redFlagsHtml =
+      item.resolvedRedFlags && item.resolvedRedFlags.length > 0
+        ? `<div class="card"><h2>Resolved Red Flags</h2><ul>${item.resolvedRedFlags
+            .map(
+              (rf) =>
+                `<li><strong>${escapeHtml(rf.agent_id)}:</strong> ${escapeHtml(rf.issue)} — <em>Resolution:</em> ${escapeHtml(rf.resolution)}</li>`,
+            )
+            .join("")}</ul></div>`
+        : "";
+
+    const dissentHtml =
+      item.dissentingViews && item.dissentingViews.length > 0
+        ? `<div class="card"><h2>Dissenting &amp; Minority Views</h2><ul>${item.dissentingViews
+            .map((d) => `<li>${escapeHtml(d)}</li>`)
+            .join("")}</ul></div>`
+        : "";
+
+    bodyHtml = `
+      ${headerHtml}
+      <div class="disclaimer">Educational simulation record only — not a clinical treatment instruction or medical order.</div>
+      <div class="card">
+        <h2>1. Initial Case Details</h2>
+        <table class="kv-table">${snapshotRows}</table>
+      </div>
+      <div class="card">
+        <h2>2. Pre-MDT Case Audit Details</h2>
+        <table class="data-table">
+          <thead><tr><th>Severity</th><th>Domain</th><th>Finding</th><th>Resolution</th></tr></thead>
+          <tbody>${auditRows}</tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>3. Pre-MDT Staging Details</h2>
+        <table class="kv-table">${stagingEntries}</table>
+      </div>
+      <div class="section-break">
+        <h2>4. Complete 4-Round Tumor Board Transcript</h2>
+        ${roundsHtml}
+      </div>
+      <div class="section-break">
+        <h2>5. Final Chair Consensus</h2>
+        ${consensusBodyHtml}
+        <div class="card">
+          <h2>Specialty Weighting</h2>
+          <table class="data-table">
+            <thead><tr><th>Team</th><th>Weight</th><th>Driver / Rationale</th></tr></thead>
+            <tbody>${weightingRows}</tbody>
+          </table>
+        </div>
+        ${dissentHtml}
+        ${redFlagsHtml}
+      </div>`;
+  }
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(item.caseCode)} — Virtual MDT ${mode === "complete" ? "Complete Simulation" : "Consensus"} Report</title>
+  <style>
+    @page { margin: 16mm; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; color: #0f172a; margin: 28px; line-height: 1.48; font-size: 13px; }
+    .header { border-bottom: 2px solid #0284c7; padding-bottom: 14px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: flex-end; }
+    .brand { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #0369a1; font-weight: 700; }
+    h1 { margin: 4px 0 0; font-size: 20px; }
+    h2 { font-size: 15px; margin: 0 0 8px; color: #0f172a; }
+    h3 { font-size: 14px; margin: 16px 0 8px; color: #0369a1; border-bottom: 1px solid #bae6fd; padding-bottom: 4px; }
+    .meta { color: #475569; font-size: 12px; margin-top: 4px; }
+    .pill { background: #dcfce7; color: #166534; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; }
+    .disclaimer { background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; padding: 8px 12px; border-radius: 8px; font-size: 11px; font-weight: 600; margin-bottom: 16px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; background: #f8fafc; page-break-inside: avoid; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 14px; }
+    .section-break { page-break-before: always; }
+    .kv-table, .data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .kv-table th, .kv-table td, .data-table th, .data-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
+    .kv-table th { width: 28%; background: #f1f5f9; text-transform: capitalize; font-weight: 600; }
+    .data-table thead th { background: #e2e8f0; font-weight: 700; }
+    .agent-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #ffffff; page-break-inside: avoid; }
+    .agent-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: #334155; margin-bottom: 4px; }
+    .agent-conc { font-size: 12px; color: #0369a1; margin-bottom: 4px; }
+    .agent-stmt { margin: 0; font-size: 12px; color: #0f172a; white-space: pre-wrap; }
+    .red-flag { margin-top: 6px; font-size: 11px; color: #b91c1c; font-weight: 600; }
+    .footer { margin-top: 24px; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+  </style>
+</head>
+<body>
+  ${bodyHtml}
   <div class="footer">
     Educational simulation record only — not a clinical treatment instruction or medical order.
   </div>
 </body>
 </html>`;
 
-  const win = window.open("", "_blank", "width=920,height=720");
+  const win = window.open("", "_blank", "width=960,height=760");
   if (win) {
     win.document.open();
     win.document.write(html);
@@ -492,7 +726,7 @@ export function exportCaseAsPdf(
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${item.caseCode}-report.html`;
+    a.download = `${item.caseCode}-${mode}-report.html`;
     a.click();
     URL.revokeObjectURL(url);
   }

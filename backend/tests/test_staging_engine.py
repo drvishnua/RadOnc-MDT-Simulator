@@ -305,3 +305,25 @@ def test_parallel_batch_default_and_chair_synthesis_reconciliation() -> None:
     assert len(report.resolved_red_flags) == 1
     assert "RO-01" in report.resolved_red_flags[0].resolution
     assert not any("evidence retrieval is not connected" in s.lower() for s in report.evidence_limitations)
+
+
+def test_cervix_negated_sidewall_and_hydronephrosis_resolve_to_ct2b() -> None:
+    from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+
+    case = _case(
+        primary_site="Uterine Cervix",
+        histology="Squamous cell carcinoma",
+        clinical_t_stage="cT2b",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="IIIC1",
+        case_summary=(
+            "48-year-old female with newly diagnosed squamous cell carcinoma of the uterine cervix, "
+            "4.8 cm primary tumor with bilateral parametrial involvement (not reaching pelvic sidewall) "
+            "and 2 FDG-avid pelvic lymph nodes, no para-aortic or distant metastases, no hydronephrosis "
+            "(FIGO 2018 Stage IIIC1 / cT2b N1 M0)."
+        ),
+    )
+    stg = run_pre_mdt_staging_agent(case)
+    assert stg.provisional_stage_label == "cT2b N1 M0 (Stage IIIC1)"
+    assert stg.discrepancies == []

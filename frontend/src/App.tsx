@@ -34,6 +34,7 @@ import type {
 } from "./types.js";
 import {
   buildDefaultAuditFindings,
+  exportCaseAsJson,
   exportCaseAsPdf,
   mapBackendAgentsToVmdtConfigs,
   SEED_ARCHIVED_CASES,
@@ -469,14 +470,56 @@ export function App() {
                 { team: "Surgical Oncology", weight: 22, color: "#34D399" },
                 { team: "System, Evidence & Governance", weight: 16, color: "#FBBF24" },
               ],
-        participatingAgents: activeList.map((a) => ({
-          id: a.id,
-          name: a.displayName,
-          specialty: a.specialty,
-          position: statusesMap[a.id] === "completed" ? "supports" : "conditional",
-          conclusion: conclusionsMap[a.id] || a.personalitySummary,
-          status: statusesMap[a.id] || "completed",
-        })),
+        participatingAgents: activeList.map((a) => {
+          const roundOutputs: Record<number, string> = {};
+          for (const rNum of [1, 2, 3, 4]) {
+            const stmt = roundSeatArguments[rNum]?.[a.id] || roundSeatConclusions[rNum]?.[a.id];
+            if (stmt) roundOutputs[rNum] = stmt;
+          }
+          return {
+            id: a.id,
+            name: a.displayName,
+            specialty: a.specialty,
+            position: statusesMap[a.id] === "completed" ? "supports" : "conditional",
+            conclusion: conclusionsMap[a.id] || a.personalitySummary,
+            status: statusesMap[a.id] || "completed",
+            roundOutputs,
+          };
+        }),
+        auditDetails: auditFindings,
+        stagingDetails: (staging ?? preMdtStaging ?? null) as Record<string, unknown> | null,
+        chairReport: (backendReport ?? null) as unknown as Record<string, unknown> | null,
+        roundTranscripts: Object.fromEntries(
+          [1, 2, 3, 4].map((rNum) => {
+            const rStatuses = roundSeatStatuses[rNum] ?? {};
+            const rConclusions = roundSeatConclusions[rNum] ?? {};
+            const rArgs = roundSeatArguments[rNum] ?? {};
+            const rFlags = roundSeatRedFlags[rNum] ?? {};
+            const ids = Array.from(
+              new Set([
+                ...Object.keys(rStatuses),
+                ...Object.keys(rConclusions),
+                ...Object.keys(rArgs),
+              ]),
+            );
+            return [
+              rNum,
+              Object.fromEntries(
+                ids.map((id) => [
+                  id,
+                  {
+                    status: rStatuses[id],
+                    conclusion: rConclusions[id],
+                    statement: rArgs[id],
+                    redFlag: rFlags[id]?.redFlag ?? false,
+                    redFlagReason: rFlags[id]?.reason ?? null,
+                    stanceStatus: rFlags[id]?.stanceStatus,
+                  },
+                ]),
+              ),
+            ];
+          }),
+        ),
         caseSnapshot: payload as unknown as Record<string, unknown>,
         runId,
       };
@@ -485,7 +528,17 @@ export function App() {
       setActiveDecisionCase(newRecord);
       return newRecord;
     },
-    [agents, buildCasePayload, form.patient_name],
+    [
+      agents,
+      auditFindings,
+      buildCasePayload,
+      form.patient_name,
+      preMdtStaging,
+      roundSeatArguments,
+      roundSeatConclusions,
+      roundSeatRedFlags,
+      roundSeatStatuses,
+    ],
   );
 
   const stopPolling = useCallback(() => {
@@ -1073,8 +1126,18 @@ export function App() {
                     activeDecisionCase,
                     settings.institutionName,
                     settings.pdfBranding,
+                    "summary",
                   )
                 }
+                onExportCompletePdf={() =>
+                  exportCaseAsPdf(
+                    activeDecisionCase,
+                    settings.institutionName,
+                    settings.pdfBranding,
+                    "complete",
+                  )
+                }
+                onExportJson={() => exportCaseAsJson(activeDecisionCase)}
                 onStartNewCase={() => {
                   setForm({ ...emptyForm });
                   setSimState("idle");
@@ -1113,8 +1176,12 @@ export function App() {
                   setCurrentPage("intake");
                 }}
                 onExportPdf={(c) =>
-                  exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding)
+                  exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding, "summary")
                 }
+                onExportCompletePdf={(c) =>
+                  exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding, "complete")
+                }
+                onExportJson={(c) => exportCaseAsJson(c)}
                 onDeleteCase={(id) =>
                   setArchivedCases((prev) => prev.filter((item) => item.id !== id))
                 }

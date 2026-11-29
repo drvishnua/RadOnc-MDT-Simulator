@@ -657,15 +657,29 @@ def _derive_t_stage(
         return None
 
     if resolved == "cervix":
-        if any(k in lower_text for k in ("bladder mucosa", "rectal mucosa", "bullous edema of bladder")):
+        def _has_unnegated_cervix_term(terms: tuple[str, ...]) -> bool:
+            neg_re = re.compile(
+                r"(?:\bno\b|\bnot\b|\bwithout\b|\babsent\b|\babsence\s+of\b|\bnegative\s+for\b|"
+                r"\bfree\s+of\b|\bnot\s+reaching\b|\bno\s+evidence\s+of\b|\bexcludes?\b|\bruled?\s+out\b)",
+                re.IGNORECASE,
+            )
+            for term in terms:
+                for m in re.finditer(re.escape(term), lower_text):
+                    # Check preceding clause up to 40 chars (stopping at punctuation/clause breaks)
+                    prefix = re.split(r"[,;.]", lower_text[max(0, m.start() - 40) : m.start()])[-1]
+                    if not neg_re.search(prefix):
+                        return True
+            return False
+
+        if _has_unnegated_cervix_term(("bladder mucosa", "rectal mucosa", "bullous edema of bladder")):
             return "T4"
-        if any(k in lower_text for k in ("pelvic sidewall", "pelvic wall", "hydronephrosis", "non-functioning kidney", "sidewall extension")):
+        if _has_unnegated_cervix_term(("pelvic sidewall", "pelvic wall", "hydronephrosis", "non-functioning kidney", "sidewall extension")):
             return "T3b"
-        if any(k in lower_text for k in ("lower third of vagina", "lower 1/3 vagina", "lower third vagina")):
+        if _has_unnegated_cervix_term(("lower third of vagina", "lower 1/3 vagina", "lower third vagina")):
             return "T3a"
-        if any(k in lower_text for k in ("parametrial invasion", "parametrial extension", "parametrial involvement", "parametria")):
+        if _has_unnegated_cervix_term(("parametrial invasion", "parametrial extension", "parametrial involvement", "parametria")):
             return "T2b"
-        if any(k in lower_text for k in ("upper two thirds of vagina", "upper 2/3 vagina", "vaginal involvement")):
+        if _has_unnegated_cervix_term(("upper two thirds of vagina", "upper 2/3 vagina", "vaginal involvement")):
             return "T2a"
         if size_cm is not None:
             if size_cm > 4.0:
@@ -1212,7 +1226,7 @@ def _normalize_m(val: str) -> str:
 
 def _normalize_group(val: str) -> str:
     clean = val.strip().upper()
-    m = re.search(r"\b(IV[ABC]?|III[ABC]?|II[ABC]?|I[ABC]?|0)\b", clean)
+    m = re.search(r"\b(IV[ABC]?[123]?|III[ABC]?[123]?|II[ABC]?[123]?|I[ABC]?[123]?|0)\b", clean)
     if m:
         return f"Stage {m.group(1)}"
     return val.strip()

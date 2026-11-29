@@ -204,3 +204,51 @@ def test_pp04_prompt_has_no_site_specific_procedure_examples() -> None:
     assert "feeding tubes" not in pp04_prompt
     assert "stomas" not in pp04_prompt
     assert "do not invent or attribute unstated patient preferences" in pp04_prompt
+
+
+def test_summary_cards_reject_generic_concurrence_and_high_jaccard_overlap() -> None:
+    case = SyntheticCase(
+        scenario_title="Cervix IIIC1",
+        age_years=48,
+        sex_at_birth="female",
+        primary_site="Uterine Cervix",
+        histology="Squamous cell carcinoma",
+        clinical_t_stage="cT2b",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="IIIC1",
+        case_summary="48-year-old female with cervix SCC cT2b N1 M0 (Stage IIIC1).",
+    )
+    r1 = [
+        {"agent_id": "RO-06", "agent_name": "Brachytherapy", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Pelvic IMRT/VMAT 45-50.4 Gy followed by MRI-guided HDR brachytherapy boost."}},
+        {"agent_id": "MO-01", "agent_name": "Medical Oncology", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Concurrent weekly cisplatin 40 mg/m2 during pelvic RT."}},
+        {"agent_id": "SO-01", "agent_name": "Surgical Oncology", "status": "completed", "assessment": {"position": "supports", "simplified_conclusion": "Non-surgical definitive chemoradiation; surgery reserved only for salvage."}},
+    ]
+    r2 = [{"agent_id": r["agent_id"], "agent_name": r["agent_name"], "status": "completed", "result": {"position": "conditional", "simplified_conclusion": r["assessment"]["simplified_conclusion"]}} for r in r1]
+    r3 = [
+        {"agent_id": "RO-01", "agent_name": "RO", "status": "completed", "result": {"position": "conditional", "simplified_conclusion": "I concur with the MDT consensus for definitive chemoradiation."}},
+        {"agent_id": "RO-06", "agent_name": "Brachytherapy", "status": "completed", "result": {"position": "conditional", "simplified_conclusion": "Pelvic IMRT/VMAT 45-50.4 Gy plus MRI-guided HDR brachytherapy HR-CTV D90 >= 85 Gy."}},
+        {"agent_id": "MO-01", "agent_name": "Medical Oncology", "status": "completed", "result": {"position": "conditional", "simplified_conclusion": "Concurrent weekly cisplatin 40 mg/m2 with renal monitoring."}},
+        {"agent_id": "SO-01", "agent_name": "Surgical Oncology", "status": "completed", "result": {"position": "conditional", "simplified_conclusion": "No upfront hysterectomy; surgical role limited to salvage if persistent disease."}},
+    ]
+    draft = FinalReportDraft(
+        report_title="Cervix IIIC1",
+        consensus_status="qualified_consensus",
+        chair_conclusion="Definitive CCRT with MRI-guided brachytherapy.",
+        overall_educational_synthesis="Definitive concurrent chemoradiation with weekly cisplatin and MRI-guided HDR brachytherapy.",
+        chair_reflection="Educational simulation synthesis only; clinical review required.",
+        primary_recommendation="Definitive CCRT with weekly cisplatin and MRI-guided HDR brachytherapy.",
+        clinical_rationale="Standard of care for FIGO IIIC1.",
+        summary_cards=ChairSummaryCards(
+            radiation_plan="I concur with the MDT consensus for definitive concurrent chemoradiation as the standard of care for this Stage IIIC1 cervical cancer patient.",
+            systemic_therapy="I concur with the MDT consensus that definitive concurrent chemoradiation is the standard of care for this Stage IIIC1 cervical cancer patient.",
+            surgical_plan="I concur with the MDT consensus for definitive concurrent chemoradiation as the standard of care for this Stage IIIC1 cervical cancer case.",
+            consensus_percent=92,
+        ),
+    )
+    report = reconcile_chair_report_draft("run-cervix", case, r1, r2, r3, draft)
+    assert "brachytherapy" in report.summary_cards.radiation_plan.lower()
+    assert "cisplatin" in report.summary_cards.systemic_therapy.lower()
+    assert "salvage" in report.summary_cards.surgical_plan.lower() or "hysterectomy" in report.summary_cards.surgical_plan.lower()
+    assert report.summary_cards.radiation_plan != report.summary_cards.systemic_therapy
+    assert report.summary_cards.systemic_therapy != report.summary_cards.surgical_plan

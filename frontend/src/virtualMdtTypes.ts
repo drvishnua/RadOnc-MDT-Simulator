@@ -92,6 +92,10 @@ export interface ArchivedCase {
   participatingAgents: Array<{ id: string; name: string; specialty: string; position: string; conclusion: string; status: AgentSeatStatus; roundOutputs?: Record<number, string> }>;
   caseSnapshot: Record<string, unknown>;
   runId?: string | null;
+    auditDetails?: AuditFinding[];
+    stagingDetails?: Record<string, unknown> | null;
+    roundTranscripts?: Record<number, Record<string, { status?: AgentSeatStatus; conclusion?: string; statement?: string; redFlag?: boolean; redFlagReason?: string | null; stanceStatus?: string }>>;
+    chairReport?: Record<string, unknown> | null;
 }
 
 export interface VmdtSettings {

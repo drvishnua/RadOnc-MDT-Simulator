@@ -246,30 +246,34 @@ def reconcile_chair_report_draft(
     evidence_limitations = _unique_strings(evidence_limitations, limit=8)
 
     key_unknowns = "; ".join(uncertainties[:4]) or "none specified"
-    ro_summary = next(
-        (
-            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
-            for row, res in (r3 or r1)
-            if str(row.get("agent_id", "")).startswith("RO-")
-        ),
-        "",
-    )
-    mo_summary = next(
-        (
-            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
-            for row, res in (r3 or r1)
-            if str(row.get("agent_id", "")).startswith("MO-")
-        ),
-        "",
-    )
-    so_summary = next(
-        (
-            str(res.get("simplified_conclusion") or res.get("spoken_statement") or res.get("provisional_conclusion") or "")
-            for row, res in (r3 or r1)
-            if str(row.get("agent_id", "")).startswith("SO-")
-        ),
-        "",
-    )
+
+    def _best_modality_summary(prefix: str, keywords: tuple[str, ...]) -> str:
+        candidates: list[tuple[int, str]] = []
+        for entries in (r3, r1):
+            for row, res in entries:
+                if not str(row.get("agent_id", "")).startswith(prefix):
+                    continue
+                stmt = str(
+                    res.get("simplified_conclusion")
+                    or res.get("spoken_statement")
+                    or res.get("provisional_conclusion")
+                    or ""
+                ).strip()
+                if not stmt:
+                    continue
+                low = stmt.lower()
+                is_concur = bool(re.match(r"^(?:i\s+)?concur\s+with\s+the\s+mdt\s+consensus\b", low))
+                kw_hits = sum(1 for k in keywords if k in low)
+                score = (0 if is_concur else 10) + kw_hits
+                candidates.append((score, stmt))
+        if not candidates:
+            return ""
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+
+    ro_summary = _best_modality_summary("RO-", ("gy", "fx", "brachytherapy", "imrt", "vmat", "rt", "radiation", "irradiation", "dibh", "hr-ctv", "oar"))
+    mo_summary = _best_modality_summary("MO-", ("cisplatin", "carboplatin", "chemo", "systemic", "endocrine", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
+    so_summary = _best_modality_summary("SO-", ("surg", "resect", "salvage", "non-surgical", "definitive chemoradiation", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy", "biopsy"))
     chair_conclusion = _compact(
         redact_flagged_tnm_values(draft.primary_recommendation or "", []),
         2500,
@@ -408,15 +412,40 @@ def reconcile_chair_report_draft(
     else:
         derived_consensus_pct = 0
 
+    def _card_jaccard(a: str, b: str) -> float:
+        stop = {"the", "a", "an", "of", "in", "for", "with", "and", "to", "is", "are", "this", "that", "as"}
+        ta = {w for w in re.findall(r"[a-z0-9]+", a.casefold()) if w not in stop}
+        tb = {w for w in re.findall(r"[a-z0-9]+", b.casefold()) if w not in stop}
+        if not ta or not tb:
+            return 0.0
+        return len(ta & tb) / len(ta | tb)
+
+    def _is_generic_concur_card(text: str, modality_keywords: tuple[str, ...]) -> bool:
+        low = text.strip().lower()
+        return bool(
+            re.match(r"^(?:i\s+)?concur\s+with\s+the\s+mdt\s+consensus\b", low)
+            and not any(k in low for k in modality_keywords)
+        )
+
     if draft.summary_cards is not None:
         rad_card = _compact(draft.summary_cards.radiation_plan or ro_summary, 580) or "Review Radiation Oncology consensus recommendations."
         sys_card = _compact(draft.summary_cards.systemic_therapy or mo_summary, 580) or "Review Medical Oncology systemic therapy plan."
         surg_card = _compact(draft.summary_cards.surgical_plan or so_summary, 580) or "Review Surgical Oncology operative assessment."
-        if any(k in surg_card.lower() for k in ("whole breast irradiation", "wbi", "hypofractionation", "gy/")) and so_summary:
-            surg_card = _compact(so_summary, 580)
-        if (rad_card.strip().lower()[:60] == sys_card.strip().lower()[:60] or not any(k in sys_card.lower() for k in ("chemo", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy"))) and mo_summary:
+        if _is_generic_concur_card(rad_card, ("gy", "fx", "brachytherapy", "imrt", "vmat", "irradiation", "dibh")) and ro_summary:
+            rad_card = _compact(ro_summary, 580)
+        if (
+            _is_generic_concur_card(sys_card, ("cisplatin", "carboplatin", "chemotherapy", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
+            or _card_jaccard(rad_card, sys_card) > 0.55
+            or not any(k in sys_card.lower() for k in ("cisplatin", "carboplatin", "chemotherapy", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
+        ) and mo_summary:
             sys_card = _compact(mo_summary, 580)
-        if (surg_card.strip().lower()[:60] in (rad_card.strip().lower()[:60], sys_card.strip().lower()[:60]) or not any(k in surg_card.lower() for k in ("surg", "resect", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin"))) and so_summary:
+        if (
+            _is_generic_concur_card(surg_card, ("surg", "resect", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy"))
+            or _card_jaccard(rad_card, surg_card) > 0.55
+            or _card_jaccard(sys_card, surg_card) > 0.55
+            or any(k in surg_card.lower() for k in ("whole breast irradiation", "wbi", "hypofractionation", "gy/"))
+            or not any(k in surg_card.lower() for k in ("surg", "resect", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy"))
+        ) and so_summary:
             surg_card = _compact(so_summary, 580)
         cons_pct = draft.summary_cards.consensus_percent if draft.summary_cards.consensus_percent is not None else derived_consensus_pct
         if r3_conditional > r3_supports and cons_pct == 100:

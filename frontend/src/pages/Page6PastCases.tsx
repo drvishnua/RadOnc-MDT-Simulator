@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Copy,
   FileDown,
+  FileJson,
   FileText,
   History,
   Search,
@@ -20,6 +21,8 @@ interface Page6PastCasesProps {
   onReviewTranscript: (c: ArchivedCase) => void;
   onCloneRerun: (c: ArchivedCase) => void;
   onExportPdf: (c: ArchivedCase) => void;
+  onExportCompletePdf: (c: ArchivedCase) => void;
+  onExportJson: (c: ArchivedCase) => void;
   onDeleteCase: (id: string) => void;
 }
 
@@ -30,6 +33,8 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   onReviewTranscript,
   onCloneRerun,
   onExportPdf,
+  onExportCompletePdf,
+  onExportJson,
   onDeleteCase,
 }) => {
   const [search, setSearch] = useState("");
@@ -381,7 +386,23 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
                       <FileDown className="h-3.5 w-3.5" />
-                      Export PDF
+                      Export Summary PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onExportCompletePdf(selectedCase)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                    >
+                      <FileDown className="h-3.5 w-3.5" />
+                      Export Complete PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onExportJson(selectedCase)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      <FileJson className="h-3.5 w-3.5" />
+                      Export JSON
                     </button>
                   </div>
 
