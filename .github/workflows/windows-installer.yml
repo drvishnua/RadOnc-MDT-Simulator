@@ -233,7 +233,7 @@ jobs:
           Write-Host "SHA256=$hash"
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: RadOnc-MDT-Simulator-Windows-x64
           path: dist/installer/*
@@ -511,7 +511,7 @@ jobs:
             (github.event_name == 'workflow_dispatch' && github.event.inputs.validation_mode == 'context_probe') ||
             (github.event_name == 'push' && contains(github.event.head_commit.message, '[context-probe]'))
           )
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ollama-context-allocation-probe
           path: backend/validation_artifacts/ollama_context_allocation_probe.json
@@ -520,7 +520,7 @@ jobs:
 
       - name: Upload representative live R2/R3/R4 Chair provenance report
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: representative-r2-r3-r4-chair-provenance
           path: backend/validation_artifacts/representative_model_provenance_validation.json
