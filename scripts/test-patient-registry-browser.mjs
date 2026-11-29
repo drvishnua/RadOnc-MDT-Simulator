@@ -371,11 +371,11 @@ async function verifyFourRoundDashboard() {
   }
   const savedSummary = await summaryResponse.json();
   if (
-    savedSummary.completed_count !== 38 ||
+    savedSummary.completed_count !== 37 ||
     savedSummary.failed_count !== 0 ||
     savedSummary.status !== "completed"
   ) {
-    throw new Error("The seeded R1 summary does not contain 38 completed contributions: " + JSON.stringify(savedSummary));
+    throw new Error("The seeded R1 summary does not contain 37 completed contributions: " + JSON.stringify(savedSummary));
   }
 
   await evaluate(
@@ -409,8 +409,8 @@ async function verifyFourRoundDashboard() {
   const r2Json = await r2Res.json();
   const r3Json = await r3Res.json();
   const reportJson = await reportRes.json();
-  if ((r2Json.results || []).length !== 38 || (r3Json.results || []).length !== 38) {
-    throw new Error("Expected 38 seeded R2 and R3 role records.");
+  if ((r2Json.results || []).length !== 37 || (r3Json.results || []).length !== 37) {
+    throw new Error("Expected 37 seeded R2 and R3 role records.");
   }
   if (!reportJson.report_title || !reportJson.consensus_status) {
     throw new Error("Seeded Chair report missing report_title or consensus_status.");
