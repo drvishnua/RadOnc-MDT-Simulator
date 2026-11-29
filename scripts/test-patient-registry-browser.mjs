@@ -522,11 +522,12 @@ try {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ confirmed: true }),
   });
-  await fetch(API_URL + "/api/intakes/" + intake2.session_id + "/promote", {
+  const promote2Res = await fetch(API_URL + "/api/intakes/" + intake2.session_id + "/promote", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ patient_id: patientId }),
+    body: JSON.stringify({ patient_id: patientId, patient_name: originalName }),
   });
+  if (!promote2Res.ok) throw new Error("Failed to promote second intake version: " + promote2Res.status);
   const detailAfterV2 = await (await fetch(API_URL + "/api/patients/" + patientId)).json();
   if ((detailAfterV2.versions || []).length !== 2) {
     throw new Error("Expected 2 immutable case versions after promote.");
