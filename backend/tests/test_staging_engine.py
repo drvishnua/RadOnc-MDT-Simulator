@@ -352,3 +352,66 @@ def test_cervix_negated_sidewall_variants_do_not_trigger_t3b(phrase: str) -> Non
     stg = run_pre_mdt_staging_agent(case)
     assert stg.provisional_tnm["t"] == "T2b"
     assert not any("T3b" in d for d in stg.discrepancies)
+
+
+def test_nsclc_station_negation_preserves_n2_stage_iiib() -> None:
+    from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+
+    case = _case(
+        primary_site="Lung (Right Upper Lobe)",
+        histology="Adenocarcinoma",
+        clinical_t_stage="cT3",
+        clinical_n_stage="cN2",
+        clinical_m_stage="cM0",
+        stage_group="IIIB",
+        case_summary=(
+            "64-year-old male with newly diagnosed unresectable right upper lobe lung adenocarcinoma, "
+            "5.6 cm primary tumor invading the parietal pleura with multi-station bulky ipsilateral "
+            "mediastinal lymphadenopathy (stations 4R and 7, EBUS-TBNA proven), no contralateral "
+            "mediastinal nodes and no distant metastases on PET-CT and brain MRI (cT3 N2 M0, Stage IIIB)."
+        ),
+    )
+    stg = run_pre_mdt_staging_agent(case)
+    assert stg.provisional_stage_label == "cT3 N2 M0 (Stage IIIB)"
+    assert stg.discrepancies == []
+
+
+def test_rectal_station_negation_preserves_n1_stage_iiib() -> None:
+    from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+
+    case = _case(
+        primary_site="Rectum",
+        histology="Adenocarcinoma",
+        clinical_t_stage="cT3",
+        clinical_n_stage="cN1",
+        clinical_m_stage="cM0",
+        stage_group="IIIB",
+        case_summary=(
+            "58-year-old male with mid-to-low rectal adenocarcinoma, 4.5 cm primary tumor invading 4 mm "
+            "into mesorectal fat (cT3b) with 2 suspicious mesorectal lymph nodes on pelvic MRI, MRF clear, "
+            "EMVI-negative, no lateral pelvic sidewall nodes, and no distant metastases (cT3 N1 M0, Stage IIIB)."
+        ),
+    )
+    stg = run_pre_mdt_staging_agent(case)
+    assert stg.provisional_stage_label == "cT3 N1b M0 (Stage IIIB)"
+    assert stg.discrepancies == []
+
+
+def test_true_n0_lymphadenopathy_still_derives_n0() -> None:
+    from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+
+    case = _case(
+        primary_site="Lung (Right Upper Lobe)",
+        histology="Adenocarcinoma",
+        clinical_t_stage="cT3",
+        clinical_n_stage="cN0",
+        clinical_m_stage="cM0",
+        stage_group="IIB",
+        case_summary=(
+            "62-year-old male with 5.4 cm right upper lobe lung adenocarcinoma, "
+            "no regional or distant lymphadenopathy and no distant metastases on PET-CT (cT3 N0 M0, Stage IIB)."
+        ),
+    )
+    stg = run_pre_mdt_staging_agent(case)
+    assert stg.provisional_tnm["n"] == "N0"
+    assert stg.discrepancies == []
