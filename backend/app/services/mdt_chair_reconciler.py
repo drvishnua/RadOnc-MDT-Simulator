@@ -19,6 +19,7 @@ from app.services.case_integrity import (
 from app.services.chair_report_quality import (
     build_recorded_agreements,
     build_source_opinion_review_coverage,
+    polish_summary_card,
 )
 from app.services.mdt_llm_client import (
     _compact,
@@ -247,6 +248,8 @@ def reconcile_chair_report_draft(
 
     key_unknowns = "; ".join(uncertainties[:4]) or "none specified"
 
+    is_prostate = "prostate" in f"{getattr(case, 'disease_site', '') or ''} {getattr(case, 'case_summary', '') or ''}".lower()
+
     def _best_modality_summary(prefix: str, keywords: tuple[str, ...]) -> str:
         candidates: list[tuple[int, str]] = []
         for entries in (r3, r1):
@@ -270,7 +273,12 @@ def reconcile_chair_report_draft(
                 )
                 kw_hits = sum(1 for k in keywords if k in low)
                 lead_bonus = 2 if aid.endswith("-01") else 0
-                score = (0 if is_concur else 10) + kw_hits + lead_bonus
+                prostate_penalty = (
+                    -10
+                    if is_prostate and ("dibh" in low or "concurrent chemoradiation (dcrt)" in low)
+                    else 0
+                )
+                score = (0 if is_concur else 10) + kw_hits + lead_bonus + prostate_penalty
                 candidates.append((score, stmt))
         if not candidates:
             return ""
@@ -458,14 +466,14 @@ def reconcile_chair_report_draft(
     mo_kws = ("cisplatin", "carboplatin", "chemotherapy", "chemo", "endocrine", "systemic", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab")
     so_kws = ("surg", "surgery", "surgical", "resect", "resection", "salvage", "non-surgical", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy", "hysterectomies", "operative", "not indicated")
 
-    ro_fallback = _compact(ro_summary, 580) or _rationale_modality_sentence(ro_kws)
-    mo_fallback = _compact(mo_summary, 580) or _rationale_modality_sentence(mo_kws)
-    so_fallback = _compact(so_summary, 580) or _rationale_modality_sentence(so_kws)
+    ro_fallback = polish_summary_card(ro_summary, 580) or _rationale_modality_sentence(ro_kws)
+    mo_fallback = polish_summary_card(mo_summary, 580) or _rationale_modality_sentence(mo_kws)
+    so_fallback = polish_summary_card(so_summary, 580) or _rationale_modality_sentence(so_kws)
 
     if draft.summary_cards is not None:
-        rad_card = _compact(draft.summary_cards.radiation_plan or ro_fallback, 580) or "Review Radiation Oncology consensus recommendations."
-        sys_card = _compact(draft.summary_cards.systemic_therapy or mo_fallback, 580) or "Review Medical Oncology systemic therapy plan."
-        surg_card = _compact(draft.summary_cards.surgical_plan or so_fallback, 580) or "Review Surgical Oncology operative assessment."
+        rad_card = polish_summary_card(draft.summary_cards.radiation_plan or ro_fallback, 580) or "Review Radiation Oncology consensus recommendations."
+        sys_card = polish_summary_card(draft.summary_cards.systemic_therapy or mo_fallback, 580) or "Review Medical Oncology systemic therapy plan."
+        surg_card = polish_summary_card(draft.summary_cards.surgical_plan or so_fallback, 580) or "Review Surgical Oncology operative assessment."
         if (
             _is_generic_concur_card(rad_card, ro_kws)
             or not _has_modality_kw(rad_card, ro_kws)

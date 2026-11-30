@@ -552,7 +552,8 @@ def get_strict_role_boundary_instruction(agent_id: str) -> str:
     if aid.startswith("RO-"):
         return (
             "STRICT ROLE BOUNDARY (RADIATION ONCOLOGY): You own RT modality, fractionation, target volumes, "
-            "DIBH/motion management, and OAR dose safety. Never prescribe surgical procedures or systemic regimens."
+            "site-appropriate motion management (use DIBH only for breast/thoracic cases; bladder/rectal filling & IGRT for pelvic/prostate cases), "
+            "and OAR dose safety. Never prescribe surgical procedures or systemic regimens."
         )
     if aid.startswith("SO-"):
         return (
@@ -598,6 +599,10 @@ def compose_agent_system_prompt(
             parts.append(PERSPECTIVE_EXEMPT_RULE)
         else:
             parts.append(CLINICAL_EVIDENCE_RULE)
+            parts.append(
+                "SITE-MODALITY GUARDRAIL: Never label definitive prostate EBRT + ADT as "
+                "'concurrent chemoradiation (dCRT)', and never apply thoracic/breast 'DIBH' to prostate or pelvic radiotherapy."
+            )
 
     if resource_constrained:
         parts.append(RESOURCE_CONSTRAINED_RULE)

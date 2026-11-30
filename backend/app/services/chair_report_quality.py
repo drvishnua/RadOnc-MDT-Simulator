@@ -1689,5 +1689,34 @@ def ensure_chair_report_completeness(
         if text_field in data and data[text_field] is not None:
             data[text_field] = _clean_html_breaks(data[text_field])
 
+    if isinstance(data.get("summary_cards"), dict):
+        for card_key in ("radiation_plan", "systemic_therapy", "surgical_plan"):
+            if data["summary_cards"].get(card_key):
+                data["summary_cards"][card_key] = polish_summary_card(data["summary_cards"][card_key], 580)
+
     validate_consensus_points(data)
     return FinalMDTReport.model_validate(data)
+
+
+def polish_summary_card(text: Any, limit: int = 580) -> str:
+    """Strip raw [source_id: ...] tags, normalize <br>, and truncate cleanly at a sentence boundary."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*\[source_id:[^\]]*\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    s = re.sub(r"\s+([.,;!?])", r"\1", s).strip()
+    if len(s) <= limit:
+        return s
+    window = s[:limit]
+    last_end = -1
+    for match in re.finditer(r"[.!?](?=\s|$)", window):
+        last_end = match.end()
+    if last_end >= max(60, limit // 3):
+        return window[:last_end].rstrip()
+    last_space = window.rfind(" ")
+    if last_space >= 40:
+        trimmed = window[:last_space].rstrip(" ,;:-")
+        return trimmed + ("." if trimmed and trimmed[-1] not in ".!?" else "")
+    return window.rstrip()
