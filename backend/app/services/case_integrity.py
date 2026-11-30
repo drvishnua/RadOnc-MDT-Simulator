@@ -302,7 +302,8 @@ def build_case_prompt_context(case: SyntheticCase) -> dict[str, Any]:
     try:
         from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
         stg_assessment = run_pre_mdt_staging_agent(case)
-        if stg_assessment.mode == "discrepancy_detected" and not getattr(case, "verified_stage", None) and getattr(stg_assessment, "status", "mapped") != "unmapped":
+        res_action = getattr(getattr(case, "staging_resolution", None), "action", None)
+        if stg_assessment.mode == "discrepancy_detected" and not getattr(case, "verified_stage", None) and res_action not in ("accepted_derived", "kept_provided_override") and getattr(stg_assessment, "status", "mapped") != "unmapped":
             for field_id, locked_val in (
                 ("clinical_t_stage", stg_assessment.provisional_tnm.get("t")),
                 ("clinical_n_stage", stg_assessment.provisional_tnm.get("n")),

@@ -10,27 +10,35 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { IntakeHostIllustration } from "../components/vmdt/DoctorAvatar.js";
-import type { AuditFinding } from "../virtualMdtTypes.js";
+import type { AuditFinding, PreMDTStagingAssessment } from "../virtualMdtTypes.js";
 
 interface Page3AuditProps {
   findings: AuditFinding[];
+  preMdtStaging?: PreMDTStagingAssessment | null;
   isScanning: boolean;
   onBackToIntake: () => void;
   onReAudit: () => void;
   onResolveFinding: (id: string, fieldKey: string, value: string, markNA?: boolean) => void;
+  onAcceptDerivedStage?: () => void;
+  onKeepProvidedOverride?: (reason: string) => void;
   onConveneBoard: () => void;
 }
 
 export const Page3Audit: React.FC<Page3AuditProps> = ({
   findings,
+  preMdtStaging,
   isScanning,
   onBackToIntake,
   onReAudit,
   onResolveFinding,
+  onAcceptDerivedStage,
+  onKeepProvidedOverride,
   onConveneBoard,
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(findings[0]?.id ?? null);
   const [draftInputs, setDraftInputs] = useState<Record<string, string>>({});
+  const [showOverrideInput, setShowOverrideInput] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
 
   const unresolvedFindings = useMemo(
     () => findings.filter((f) => !f.resolvedValue && !f.markedNA),
@@ -116,6 +124,198 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
           </div>
 
           <div className="mdt-scroll flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            {!isScanning && preMdtStaging && (
+              <div className="space-y-2.5 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3.5 dark:border-sky-400/25 dark:bg-sky-950/25">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                      STG-00
+                    </span>
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {preMdtStaging.applicable_system}
+                    </span>
+                  </div>
+                  <span className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                    {preMdtStaging.extraction_method === "hybrid_llm_verified"
+                      ? "Hybrid AI + Rules"
+                      : "Deterministic"}
+                  </span>
+                </div>
+
+                {/* 3-Layer Staging Summary */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="rounded-lg border border-slate-200 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Anatomic Stage
+                    </div>
+                    <div className="mt-0.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {preMdtStaging.anatomic_stage?.label || preMdtStaging.provisional_stage_label}
+                    </div>
+                    {preMdtStaging.anatomic_stage?.rule_citation && (
+                      <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                        {preMdtStaging.anatomic_stage.rule_citation}
+                      </div>
+                    )}
+                  </div>
+
+                  {preMdtStaging.prognostic_stage && (
+                    <div className="rounded-lg border border-slate-200 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Prognostic / Molecular
+                      </div>
+                      <div className="mt-0.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                        {preMdtStaging.prognostic_stage.label}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                        {preMdtStaging.prognostic_stage.rule_citation}
+                      </div>
+                    </div>
+                  )}
+
+                  {preMdtStaging.clinical_risk_group && (
+                    <div className="rounded-lg border border-slate-200 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Clinical Risk Group
+                      </div>
+                      <div className="mt-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                        {preMdtStaging.clinical_risk_group.risk_group}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                        {preMdtStaging.clinical_risk_group.rule_citation}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Prefix & Mandatory Workup Audit Badges */}
+                {(preMdtStaging.prefix_validation?.status ||
+                  (preMdtStaging.mandatory_workup_audit &&
+                    preMdtStaging.mandatory_workup_audit.length > 0)) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {preMdtStaging.prefix_validation?.status && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                          preMdtStaging.prefix_validation.status === "valid"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        Prefix ({preMdtStaging.prefix_validation.expected_prefix || "c"}):{" "}
+                        {preMdtStaging.prefix_validation.status}
+                      </span>
+                    )}
+                    {(preMdtStaging.mandatory_workup_audit || []).map((w) => (
+                      <span
+                        key={w.item}
+                        title={w.rationale}
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                          w.status === "present"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : w.status === "missing_mandatory"
+                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {w.status === "present" ? "✓ " : "! "}
+                        {w.item}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Side-by-Side Discrepancy Resolver */}
+                {preMdtStaging.structured_discrepancies &&
+                  preMdtStaging.structured_discrepancies.length > 0 &&
+                  !preMdtStaging.user_resolution?.action && (
+                    <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3">
+                      <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                        Provided vs. Gold-Standard Derived Staging Discrepancy
+                      </div>
+                      <div className="space-y-1.5">
+                        {preMdtStaging.structured_discrepancies.map((d, i) => (
+                          <div
+                            key={`${d.field}-${i}`}
+                            className="grid grid-cols-12 items-center gap-2 rounded-md bg-white/80 px-2.5 py-1.5 text-[11px] dark:bg-slate-900/80"
+                          >
+                            <span className="col-span-2 font-bold text-slate-800 dark:text-slate-200">
+                              {d.field}
+                            </span>
+                            <span className="col-span-3 text-rose-700 dark:text-rose-300">
+                              Provided: <strong>{d.provided_value}</strong>
+                            </span>
+                            <span className="col-span-3 text-emerald-700 dark:text-emerald-300">
+                              Derived: <strong>{d.derived_value}</strong>
+                            </span>
+                            <span className="col-span-4 text-slate-600 dark:text-slate-400">
+                              {d.explanation}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {onAcceptDerivedStage && (
+                          <button
+                            type="button"
+                            onClick={onAcceptDerivedStage}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                          >
+                            Accept Derived Stage
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={onBackToIntake}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          Edit Case Facts
+                        </button>
+                        {onKeepProvidedOverride && (
+                          <button
+                            type="button"
+                            onClick={() => setShowOverrideInput((v) => !v)}
+                            className="rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
+                          >
+                            Keep Provided (Override)
+                          </button>
+                        )}
+                      </div>
+                      {showOverrideInput && onKeepProvidedOverride && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={overrideReason}
+                            onChange={(e) => setOverrideReason(e.target.value)}
+                            placeholder="Enter clinical reason for keeping provided stage..."
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onKeepProvidedOverride(
+                                overrideReason.trim() || "Clinician override retained provided staging",
+                              );
+                              setShowOverrideInput(false);
+                            }}
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
+                          >
+                            Confirm Override
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {preMdtStaging.user_resolution?.action && (
+                  <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    Staging Resolution Recorded:{" "}
+                    <strong>{preMdtStaging.user_resolution.action}</strong>
+                    {preMdtStaging.user_resolution.override_reason
+                      ? ` (${preMdtStaging.user_resolution.override_reason})`
+                      : ""}
+                  </div>
+                )}
+              </div>
+            )}
             {isScanning ? (
               <div className="space-y-3">
                 {[0, 1, 2].map((idx) => (

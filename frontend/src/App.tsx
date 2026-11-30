@@ -30,6 +30,7 @@ import type {
   RoundAgentResult,
   RoundSummary,
   Runtime,
+  StagingUserResolution,
   SyntheticCasePayload,
 } from "./types.js";
 import {
@@ -139,6 +140,8 @@ export function App() {
   const [activeRound, setActiveRound] = useState<1 | 2 | 3 | 4>(1);
   const [completedRounds, setCompletedRounds] = useState<number[]>([]);
   const [preMdtStaging, setPreMdtStaging] = useState<PreMDTStagingAssessment | null>(null);
+  const [stagingResolution, setStagingResolution] = useState<StagingUserResolution | null>(null);
+  const [verifiedStageOverride, setVerifiedStageOverride] = useState<string | null>(null);
   const [roundSeatStatuses, setRoundSeatStatuses] = useState<Record<number, Record<string, AgentSeatStatus>>>({});
   const [roundSeatConclusions, setRoundSeatConclusions] = useState<Record<number, Record<string, string>>>({});
   const [roundSeatArguments, setRoundSeatArguments] = useState<Record<number, Record<string, string>>>({});
@@ -266,15 +269,19 @@ export function App() {
         resource_context: [...settings.availableFacilities],
         unavailable_resources: [...settings.unavailableFacilities],
         known_unknowns: linesToList(sourceForm.known_unknowns || ""),
+        ...(verifiedStageOverride ? { verified_stage: verifiedStageOverride } : {}),
+        ...(stagingResolution ? { staging_resolution: stagingResolution } : {}),
       };
     },
-    [form, settings.availableFacilities, settings.unavailableFacilities],
+    [form, settings.availableFacilities, settings.unavailableFacilities, stagingResolution, verifiedStageOverride],
   );
 
   // Page 2 -> Page 3 Audit logic (/api/cases/screen-intake + deterministic team checks)
   const runCaseAudit = useCallback(
     async (customForm?: Record<string, string>) => {
       setIsScanningAudit(true);
+      setStagingResolution(null);
+      setVerifiedStageOverride(null);
       const payload = buildCasePayload(customForm ?? form);
       const localFindings = buildDefaultAuditFindings(payload, agents);
 
@@ -286,6 +293,7 @@ export function App() {
         });
         if (res.ok) {
           const screening = (await res.json()) as IntakeScreening;
+          setPreMdtStaging(screening.staging_audit ?? null);
           const merged = [...localFindings];
           for (const q of screening.questions || []) {
             if (!merged.some((m) => m.fieldKey === q.field_id)) {
@@ -1070,10 +1078,56 @@ export function App() {
             {currentPage === "audit" && (
               <Page3Audit
                 findings={auditFindings}
+                preMdtStaging={preMdtStaging}
                 isScanning={isScanningAudit}
                 onBackToIntake={() => setCurrentPage("intake")}
                 onReAudit={() => void runCaseAudit()}
                 onResolveFinding={handleResolveFinding}
+                onAcceptDerivedStage={() => {
+                  if (!preMdtStaging) return;
+                  const tVal = preMdtStaging.provisional_tnm?.t || "";
+                  const nVal = preMdtStaging.provisional_tnm?.n || "";
+                  const mVal = preMdtStaging.provisional_tnm?.m || "";
+                  const sgVal = preMdtStaging.provisional_tnm?.stage_group || "";
+                  const resObj: StagingUserResolution = {
+                    action: "accepted_derived",
+                    override_reason: null,
+                    resolved_at: new Date().toISOString(),
+                  };
+                  setForm((prev) => ({
+                    ...prev,
+                    ...(tVal ? { clinical_t_stage: tVal } : {}),
+                    ...(nVal ? { clinical_n_stage: nVal } : {}),
+                    ...(mVal ? { clinical_m_stage: mVal } : {}),
+                    ...(sgVal ? { stage_group: sgVal } : {}),
+                  }));
+                  setVerifiedStageOverride(preMdtStaging.provisional_stage_label);
+                  setStagingResolution(resObj);
+                  setPreMdtStaging((prev) => (prev ? { ...prev, user_resolution: resObj, discrepancies: [], structured_discrepancies: [] } : prev));
+                  setAuditFindings((prev) =>
+                    prev.map((f) =>
+                      f.fieldKey === "stage_group"
+                        ? { ...f, resolvedValue: preMdtStaging.provisional_stage_label }
+                        : f,
+                    ),
+                  );
+                }}
+                onKeepProvidedOverride={(reason: string) => {
+                  const resObj: StagingUserResolution = {
+                    action: "kept_provided_override",
+                    override_reason: reason,
+                    resolved_at: new Date().toISOString(),
+                  };
+                  setStagingResolution(resObj);
+                  setPreMdtStaging((prev) => (prev ? { ...prev, user_resolution: resObj } : prev));
+                  setAuditFindings((prev) =>
+                    prev.map((f) =>
+                      f.fieldKey === "stage_group"
+                        ? { ...f, resolvedValue: `Override: ${reason}` }
+                        : f,
+                    ),
+                  );
+                }}
                 onConveneBoard={() => {
                   setIsTranscriptReadOnly(false);
                   setSimError(null);

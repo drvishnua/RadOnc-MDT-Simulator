@@ -63,6 +63,14 @@ export type SyntheticCasePayload = {
   available_resources?: string[];
   unavailable_resources?: string[];
   known_unknowns: string[];
+  verified_stage?: string | null;
+  staging_resolution?: StagingUserResolution | null;
+};
+
+export type StagingUserResolution = {
+  action: "accepted_derived" | "kept_provided_override" | "edited_case" | null;
+  override_reason: string | null;
+  resolved_at: string | null;
 };
 
 export type EvidenceSourceItem = {
@@ -122,10 +130,26 @@ export type SavedSingleAssessment = {
   case_version_id?: string;
 };
 
+export type StagingWorkupItem = {
+  item: string;
+  status: "present" | "missing_mandatory" | "missing_recommended";
+  rationale: string;
+};
+
+export type StructuredStagingDiscrepancy = {
+  field: string;
+  provided_value: string;
+  derived_value: string;
+  severity: string;
+  rule_citation: string;
+  explanation: string;
+};
+
 export type PreMDTStagingAssessment = {
   agent_id: string;
   agent_name: string;
   staging_locked?: boolean;
+  status?: "mapped" | "unmapped";
   mode: "provisional_derived" | "verified_concordant" | "discrepancy_detected" | "insufficient_staging_data";
   applicable_system: string;
   staging_reference_ids?: string[];
@@ -133,6 +157,40 @@ export type PreMDTStagingAssessment = {
   provided_staging: Record<string, string | null>;
   provisional_tnm: Record<string, string | null>;
   provisional_stage_label: string;
+  prognostic_stage_label?: string | null;
+  risk_group?: string | null;
+  anatomic_stage?: {
+    system: string;
+    t: string | null;
+    n: string | null;
+    m: string | null;
+    stage_group: string | null;
+    label: string;
+    rule_citation: string;
+  } | null;
+  prognostic_stage?: {
+    system: string;
+    stage_group: string | null;
+    label: string;
+    factors_used: string[];
+    rule_citation: string;
+  } | null;
+  clinical_risk_group?: {
+    system: string;
+    risk_group: string;
+    criteria_met: string[];
+    rule_citation: string;
+  } | null;
+  extraction_method?: "hybrid_llm_verified" | "deterministic_fallback";
+  prefix_validation?: {
+    expected_prefix?: string | null;
+    provided_prefix?: string | null;
+    status?: string;
+    warnings?: string[];
+  };
+  mandatory_workup_audit?: StagingWorkupItem[];
+  structured_discrepancies?: StructuredStagingDiscrepancy[];
+  user_resolution?: StagingUserResolution;
   clinical_findings_used: string[];
   discrepancies: string[];
   correlation_notes: string[];
@@ -196,6 +254,7 @@ export type IntakeScreening = {
   gaps: IntakeGap[];
   domains: { domain: string; status: string; missing_fields: string[] }[];
   case_snapshot: SyntheticCasePayload;
+  staging_audit?: PreMDTStagingAssessment | null;
   disclaimer: string;
 };
 export type PendingIntake = {
