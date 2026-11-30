@@ -104,7 +104,7 @@ def extract_tumor_size_cm(text: str) -> float | None:
     if not text:
         return None
     cleaned = re.sub(
-        r"(?:\d+(?:\.\d{1,3})?|\.\d{1,3})\s{0,3}(?:cm|mm)?\s{0,3}(?:node|nodes|lymph\s+node|adenopathy|level\s+[ivx1-6]+|station)",
+        r"(?:\b\d{1,4}(?:\.\d{1,3})?|\.\d{1,3})\s{0,3}(?:cm|mm)?\s{0,3}(?:node|nodes|lymph\s+node|adenopathy|level\s+[ivx1-6]+|station)",
         " ",
         text,
         flags=re.IGNORECASE,
