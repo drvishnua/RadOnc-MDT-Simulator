@@ -2,7 +2,7 @@
   "catalog_type": "landmark_clinical_trials",
   "version": "1.0",
   "generated_by": "trials-systemic-indexer",
-  "total_trials": 28,
+  "total_trials": 36,
   "disease_sites": [
     "Bladder",
     "Breast",
@@ -470,7 +470,7 @@
     },
     {
       "source_id": "PACIFIC",
-      "title": "Durvalumab after Chemoradiotherapy in Stage III Non\u2013Small-Cell Lung Cancer",
+      "title": "Durvalumab after Chemoradiotherapy in Stage III Non–Small-Cell Lung Cancer",
       "organization": "PACIFIC Clinical Trial Investigators / AstraZeneca",
       "source_type": "trial",
       "edition_or_version": "Phase III 5-Year Final Follow-up",
@@ -1760,6 +1760,312 @@
         }
       ],
       "clinical_recommendation": "Adjuvant Trastuzumab Emtansine (T-DM1, 3.6 mg/kg q3w for 14 cycles) is the Category 1 standard of care for HER2-positive breast cancer with residual disease after neoadjuvant taxane/trastuzumab therapy."
+    },
+    {
+      "source_id": "ASCENDE-RT",
+      "title": "ASCENDE-RT: A Randomized Trial of Dose-Escalated External Beam Radiation Therapy vs. Low-Dose-Rate Brachytherapy Boost for Intermediate- and High-Risk Prostate Cancer",
+      "organization": "BC Cancer Agency / CCTG",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Morris et al., IJROBP 2017)",
+      "publication_date": "2017-07-15",
+      "jurisdiction": "International",
+      "disease_site": "prostate",
+      "specialties": [
+        "Radiation Oncology",
+        "Urologic Oncology",
+        "Medical Oncology"
+      ],
+      "topics": [
+        "prostate cancer",
+        "brachytherapy boost",
+        "dose escalation",
+        "high-risk prostate cancer",
+        "biochemical progression-free survival",
+        "GU toxicity"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/j.ijrobp.2016.11.026",
+      "stage_criteria": "Unfavorable intermediate-risk and high-risk localized prostate adenocarcinoma (N0 M0)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Pelvic EBRT (46 Gy) + 12m ADT + DE-EBRT boost (78 Gy)",
+        "Pelvic EBRT (46 Gy) + 12m ADT + LDR brachytherapy boost"
+      ],
+      "endpoints": {
+        "primary": "Biochemical progression-free survival (9-year bPFS 83% vs 62%, HR 0.47, p < 0.001)",
+        "toxicity": "Late Grade 3 GU toxicity 18.4% vs 5.2%"
+      },
+      "key_passages": [
+        "Pelvic EBRT (46 Gy) plus 12 months of ADT combined with an LDR brachytherapy boost significantly improved biochemical progression-free survival compared with dose-escalated EBRT (78 Gy) alone (9-year bPFS 83% vs 62%, HR 0.47, p < 0.001).",
+        "Brachytherapy boost carried higher cumulative incidence of late Grade 3 genitourinary toxicity (18.4% vs 5.2%, p < 0.001), requiring careful patient selection and baseline urinary symptom counseling."
+      ],
+      "clinical_recommendation": "In fit patients with high-risk or unfavorable intermediate-risk localized prostate cancer receiving EBRT and ADT, consider brachytherapy boost (LDR or HDR) to maximize biochemical control while counseling on increased late GU toxicity."
+    },
+    {
+      "source_id": "STAMPEDE-M0-ABIRATERONE",
+      "title": "STAMPEDE (Abiraterone M0 Cohort): Abiraterone Acetate and Prednisolone with or without Enzalutamide for High-Risk Non-Metastatic Prostate Cancer",
+      "organization": "MRC CTU / STAMPEDE Investigators",
+      "source_type": "trial",
+      "edition_or_version": "Phase III Platform RCT (Attard et al., Lancet 2022)",
+      "publication_date": "2022-01-29",
+      "jurisdiction": "International",
+      "disease_site": "prostate",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Urologic Oncology"
+      ],
+      "topics": [
+        "prostate cancer",
+        "high-risk non-metastatic prostate cancer",
+        "abiraterone",
+        "ADT",
+        "metastasis-free survival",
+        "overall survival"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(21)02437-5",
+      "stage_criteria": "High-risk non-metastatic (M0) prostate cancer: node-positive (N1) or node-negative (N0) with >=2 high-risk features (cT3-T4, Gleason 8-10, PSA >=40 ng/mL)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "ADT + local RT alone",
+        "ADT + local RT + 2 years abiraterone + prednisolone (+/- enzalutamide)"
+      ],
+      "endpoints": {
+        "primary": "Metastasis-free survival (6-year MFS 82% vs 69%, HR 0.53, p < 0.0001)",
+        "secondary": "Overall survival (6-year OS 86% vs 77%, HR 0.60, p < 0.0001)"
+      },
+      "key_passages": [
+        "Adding 2 years of abiraterone acetate plus prednisolone to standard ADT and prostate radiotherapy significantly improved metastasis-free survival (6-year MFS 82% vs 69%, HR 0.53, p < 0.0001) and overall survival (6-year OS 86% vs 77%, HR 0.60, p < 0.0001) in high-risk M0 prostate cancer.",
+        "Eligibility for non-metastatic intensification requires N1 disease or at least two high-risk features among cT3-T4, Gleason score 8-10, or PSA >=40 ng/mL."
+      ],
+      "clinical_recommendation": "For high-risk non-metastatic (M0) prostate cancer meeting STAMPEDE criteria (N1 or >=2 of cT3-T4, Gleason 8-10, PSA >=40 ng/mL), add 2 years of abiraterone + prednisolone to ADT and definitive radiotherapy."
+    },
+    {
+      "source_id": "OPRA",
+      "title": "OPRA: Organ Preservation in Patients With Rectal Adenocarcinoma Treated With Total Neoadjuvant Therapy",
+      "organization": "Memorial Sloan Kettering / OPRA Consortium",
+      "source_type": "trial",
+      "edition_or_version": "Phase II Randomized Trial (Garcia-Aguilar et al., JCO 2022 / Verheij et al., JCO 2024)",
+      "publication_date": "2022-08-01",
+      "jurisdiction": "International",
+      "disease_site": "colorectal",
+      "specialties": [
+        "Radiation Oncology",
+        "Medical Oncology",
+        "Surgical Oncology"
+      ],
+      "topics": [
+        "rectal cancer",
+        "total neoadjuvant therapy",
+        "organ preservation",
+        "watch and wait",
+        "consolidation chemotherapy",
+        "chemoradiation"
+      ],
+      "doi_or_url": "https://doi.org/10.1200/JCO.22.00032",
+      "stage_criteria": "Stage II-III locally advanced rectal adenocarcinoma (cT3-4 N0 or cTany N1-2 M0)",
+      "level_of_evidence": "Level II (Randomized Phase II Trial)",
+      "trial_arms": [
+        "Induction chemotherapy -> CRT + Watch-and-Wait/TME",
+        "CRT -> consolidation chemotherapy + Watch-and-Wait/TME"
+      ],
+      "endpoints": {
+        "primary": "Disease-free survival (equivalent between arms)",
+        "organ_preservation": "5-year TME-free survival 54% (consolidation) vs 39% (induction)"
+      },
+      "key_passages": [
+        "In Stage II-III rectal adenocarcinoma, total neoadjuvant therapy (TNT) with long-course chemoradiation followed by consolidation chemotherapy achieved higher 3-year and 5-year TME-free organ preservation (53% vs 41% at 3 years; 54% vs 39% at 5 years) than induction chemotherapy followed by chemoradiation.",
+        "Disease-free survival and distant metastasis-free survival were equivalent between induction and consolidation TNT sequences, supporting Watch-and-Wait surveillance in clinical complete responders."
+      ],
+      "clinical_recommendation": "When organ preservation (Watch-and-Wait) is a priority in Stage II-III rectal adenocarcinoma, prefer TNT sequencing with chemoradiation followed by consolidation chemotherapy."
+    },
+    {
+      "source_id": "DE-ESCALATE-HPV",
+      "title": "De-ESCALaTE HPV: Radiotherapy plus Cisplatin or Cetuximab in Low-Risk Human Papillomavirus-Positive Oropharyngeal Cancer",
+      "organization": "University of Birmingham / CRUK",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Mehanna et al., Lancet 2019)",
+      "publication_date": "2019-01-05",
+      "jurisdiction": "International",
+      "disease_site": "head_and_neck",
+      "specialties": [
+        "Radiation Oncology",
+        "Medical Oncology",
+        "Head and Neck Surgery"
+      ],
+      "topics": [
+        "oropharyngeal cancer",
+        "HPV-positive",
+        "p16-positive",
+        "cisplatin",
+        "cetuximab",
+        "de-escalation"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(18)32752-1",
+      "stage_criteria": "HPV/p16-positive low-risk oropharyngeal squamous cell carcinoma (non-smoker or <10 pack-year smoker)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "IMRT 70 Gy + high-dose cisplatin (100 mg/m2 q3w)",
+        "IMRT 70 Gy + cetuximab"
+      ],
+      "endpoints": {
+        "primary": "Severe (Grade 3-5) toxicity (similar between arms)",
+        "survival": "2-year OS 97.5% (cisplatin) vs 89.4% (cetuximab), HR 5.0, p=0.001"
+      },
+      "key_passages": [
+        "In HPV/p16-positive oropharyngeal SCC, cetuximab plus radiotherapy resulted in significantly worse 2-year overall survival (89.4% vs 97.5%, HR 5.0, p=0.001) and higher 2-year recurrence (16.1% vs 6.0%) compared with cisplatin plus radiotherapy.",
+        "Overall severe (Grade 3-5) acute and late toxicity rates were similar between cetuximab and cisplatin arms, establishing that cetuximab should not replace cisplatin in cisplatin-eligible HPV-positive oropharyngeal cancer."
+      ],
+      "clinical_recommendation": "Do not substitute cetuximab for high-dose cisplatin during definitive chemoradiation in cisplatin-eligible patients with HPV/p16-positive oropharyngeal SCC."
+    },
+    {
+      "source_id": "KEYNOTE-A18",
+      "title": "ENGOT-cx11/GOG-3047/KEYNOTE-A18: Pembrolizumab plus Chemoradiotherapy for High-Risk Locally Advanced Cervical Cancer",
+      "organization": "ENGOT / GOG / Merck",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Lorusso et al., Lancet 2024)",
+      "publication_date": "2024-04-06",
+      "jurisdiction": "International",
+      "disease_site": "gynecologic",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Gynecologic Oncology"
+      ],
+      "topics": [
+        "cervical cancer",
+        "locally advanced cervical cancer",
+        "pembrolizumab",
+        "chemoradiation",
+        "brachytherapy",
+        "FIGO IIIC1"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(24)00317-9",
+      "stage_criteria": "Newly diagnosed high-risk locally advanced cervical cancer (FIGO 2014 IB2-IIB node-positive, or III-IVA regardless of nodal status; includes FIGO 2018 IIIC1)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Cisplatin CRT + brachytherapy + placebo",
+        "Cisplatin CRT + brachytherapy + concurrent/maintenance pembrolizumab"
+      ],
+      "endpoints": {
+        "primary": "Progression-free survival (24-month PFS 68% vs 57%, HR 0.70, p=0.0020) and Overall survival"
+      },
+      "key_passages": [
+        "Adding concurrent and maintenance pembrolizumab to cisplatin-based chemoradiation and brachytherapy significantly improved progression-free survival (24-month PFS 68% vs 57%, HR 0.70, p=0.0020) and overall survival in high-risk locally advanced cervical cancer.",
+        "Benefit was consistent in node-positive and FIGO stage III-IVA populations receiving definitive EBRT plus image-guided brachytherapy."
+      ],
+      "clinical_recommendation": "In newly diagnosed high-risk locally advanced cervical cancer (including FIGO 2018 IIIC1), consider adding pembrolizumab to concurrent cisplatin chemoradiation and brachytherapy followed by maintenance pembrolizumab."
+    },
+    {
+      "source_id": "EMBRACE-II",
+      "title": "EMBRACE-II / retroEMBRACE: Image-Guided Adaptive Brachytherapy (IGABT) and IMRT/VMAT in Locally Advanced Cervical Cancer",
+      "organization": "GEC-ESTRO / EMBRACE Collaborative Group",
+      "source_type": "trial",
+      "edition_or_version": "Prospective Multicenter Cohort & Protocol (Pötter et al., Lancet Oncol 2021)",
+      "publication_date": "2021-04-01",
+      "jurisdiction": "International",
+      "disease_site": "gynecologic",
+      "specialties": [
+        "Radiation Oncology",
+        "Gynecologic Oncology",
+        "Medical Physics"
+      ],
+      "topics": [
+        "cervical cancer",
+        "MRI-guided adaptive brachytherapy",
+        "IGABT",
+        "HR-CTV",
+        "IMRT",
+        "nodal boost"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S1470-2045(20)30753-1",
+      "stage_criteria": "Locally advanced cervical cancer treated with definitive cisplatin chemoradiation and MRI-guided adaptive brachytherapy",
+      "level_of_evidence": "Level II (Large Prospective Multicenter Study)",
+      "trial_arms": [
+        "Prospective IMRT/VMAT + concurrent cisplatin + MRI-guided IGABT (HR-CTV D90 >=85-90 Gy EQD2)"
+      ],
+      "endpoints": {
+        "primary": "5-year local control 92% across all stages with low severe late OAR morbidity"
+      },
+      "key_passages": [
+        "MRI-guided adaptive brachytherapy (IGABT) targeting HR-CTV D90 >= 85-90 Gy EQD2 alongside IMRT/VMAT and concurrent cisplatin achieved 5-year local control of 92% across all stages with limited severe late morbidity.",
+        "Simultaneous integrated boost (SIB) to involved pelvic/para-aortic lymph nodes combined with strict OAR EQD2 constraints (bladder D2cc <80-90 Gy, rectum/sigmoid D2cc <65-75 Gy) optimizes nodal control while preserving pelvic organ function."
+      ],
+      "clinical_recommendation": "Deliver definitive IMRT/VMAT with concurrent cisplatin and MRI-guided adaptive brachytherapy targeting HR-CTV D90 >= 85-90 Gy EQD2 and respecting GEC-ESTRO OAR dose constraints."
+    },
+    {
+      "source_id": "RXPONDER",
+      "title": "RxPONDER (SWOG S1007): 21-Gene Assay to Inform Adjuvant Chemotherapy in Node-Positive, HR-Positive, HER2-Negative Breast Cancer",
+      "organization": "SWOG Cancer Research Network",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Kalinsky et al., NEJM 2021)",
+      "publication_date": "2021-12-16",
+      "jurisdiction": "International",
+      "disease_site": "breast",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Surgical Oncology"
+      ],
+      "topics": [
+        "breast cancer",
+        "HR-positive",
+        "HER2-negative",
+        "node-positive",
+        "Oncotype DX",
+        "adjuvant chemotherapy"
+      ],
+      "doi_or_url": "https://doi.org/10.1056/NEJMoa2108873",
+      "stage_criteria": "HR-positive (ER+/PR+), HER2-negative breast cancer with 1-3 positive axillary lymph nodes (pN1) and Oncotype DX recurrence score <=25",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Endocrine therapy alone",
+        "Adjuvant chemotherapy followed by endocrine therapy"
+      ],
+      "endpoints": {
+        "primary": "Invasive disease-free survival (postmenopausal 5-year iDFS 91.9% vs 91.3%; premenopausal 93.9% vs 89.0%, HR 0.60)"
+      },
+      "key_passages": [
+        "Among postmenopausal women with HR-positive, HER2-negative breast cancer, 1-3 positive lymph nodes, and a 21-gene recurrence score of 0-25, adjuvant chemotherapy plus endocrine therapy did not improve invasive disease-free survival over endocrine therapy alone (5-year iDFS 91.9% vs 91.3%).",
+        "In premenopausal women with 1-3 positive nodes and recurrence score <=25, adding chemotherapy improved 5-year invasive disease-free survival (93.9% vs 89.0%, HR 0.60, p=0.002)."
+      ],
+      "clinical_recommendation": "In postmenopausal patients with ER-positive, HER2-negative breast cancer, 1-3 positive nodes, and Oncotype DX RS <=25, adjuvant chemotherapy may be safely omitted in favor of endocrine therapy alone; premenopausal patients derive iDFS benefit from chemotherapy."
+    },
+    {
+      "source_id": "ACOSOG-Z1071",
+      "title": "ACOSOG Z1071 (Alliance): Sentinel Lymph Node Surgery After Neoadjuvant Chemotherapy in Node-Positive Breast Cancer",
+      "organization": "Alliance for Clinical Trials in Oncology",
+      "source_type": "trial",
+      "edition_or_version": "Phase II Multicenter Trial (Boughey et al., JAMA 2013)",
+      "publication_date": "2013-10-09",
+      "jurisdiction": "United States",
+      "disease_site": "breast",
+      "specialties": [
+        "Surgical Oncology",
+        "Radiation Oncology",
+        "Medical Oncology"
+      ],
+      "topics": [
+        "breast cancer",
+        "neoadjuvant chemotherapy",
+        "sentinel lymph node biopsy",
+        "cN1",
+        "axillary staging",
+        "false-negative rate"
+      ],
+      "doi_or_url": "https://doi.org/10.1001/jama.2013.278932",
+      "stage_criteria": "Clinically node-positive (cN1) breast cancer undergoing neoadjuvant chemotherapy",
+      "level_of_evidence": "Level II (Prospective Multicenter Trial)",
+      "trial_arms": [
+        "SLN biopsy + completion ALND after neoadjuvant chemotherapy"
+      ],
+      "endpoints": {
+        "primary": "False-negative rate (12.6% overall with >=2 SLNs; <10% with dual tracer, >=3 SLNs, or clipped node retrieval)"
+      },
+      "key_passages": [
+        "In cN1 breast cancer treated with neoadjuvant chemotherapy, sentinel lymph node (SLN) biopsy had an overall false-negative rate of 12.6% when >=2 SLNs were examined, improving below 10% when dual-tracer mapping and >=3 SLNs (or retrieval of the clipped biopsied node) were used.",
+        "Targeted axillary dissection (removing the clipped node plus SLNs) reduces the false-negative rate for post-neoadjuvant axillary staging."
+      ],
+      "clinical_recommendation": "After neoadjuvant chemotherapy in initially cN1 breast cancer, SLN staging requires dual-tracer mapping, removal of >=3 sentinel nodes, and retrieval of the clipped node to keep the false-negative rate <10%."
     }
   ],
   "trials": [
@@ -2219,7 +2525,7 @@
     },
     {
       "source_id": "PACIFIC",
-      "title": "Durvalumab after Chemoradiotherapy in Stage III Non\u2013Small-Cell Lung Cancer",
+      "title": "Durvalumab after Chemoradiotherapy in Stage III Non–Small-Cell Lung Cancer",
       "organization": "PACIFIC Clinical Trial Investigators / AstraZeneca",
       "source_type": "trial",
       "edition_or_version": "Phase III 5-Year Final Follow-up",
@@ -3509,6 +3815,312 @@
         }
       ],
       "clinical_recommendation": "Adjuvant Trastuzumab Emtansine (T-DM1, 3.6 mg/kg q3w for 14 cycles) is the Category 1 standard of care for HER2-positive breast cancer with residual disease after neoadjuvant taxane/trastuzumab therapy."
+    },
+    {
+      "source_id": "ASCENDE-RT",
+      "title": "ASCENDE-RT: A Randomized Trial of Dose-Escalated External Beam Radiation Therapy vs. Low-Dose-Rate Brachytherapy Boost for Intermediate- and High-Risk Prostate Cancer",
+      "organization": "BC Cancer Agency / CCTG",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Morris et al., IJROBP 2017)",
+      "publication_date": "2017-07-15",
+      "jurisdiction": "International",
+      "disease_site": "prostate",
+      "specialties": [
+        "Radiation Oncology",
+        "Urologic Oncology",
+        "Medical Oncology"
+      ],
+      "topics": [
+        "prostate cancer",
+        "brachytherapy boost",
+        "dose escalation",
+        "high-risk prostate cancer",
+        "biochemical progression-free survival",
+        "GU toxicity"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/j.ijrobp.2016.11.026",
+      "stage_criteria": "Unfavorable intermediate-risk and high-risk localized prostate adenocarcinoma (N0 M0)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Pelvic EBRT (46 Gy) + 12m ADT + DE-EBRT boost (78 Gy)",
+        "Pelvic EBRT (46 Gy) + 12m ADT + LDR brachytherapy boost"
+      ],
+      "endpoints": {
+        "primary": "Biochemical progression-free survival (9-year bPFS 83% vs 62%, HR 0.47, p < 0.001)",
+        "toxicity": "Late Grade 3 GU toxicity 18.4% vs 5.2%"
+      },
+      "key_passages": [
+        "Pelvic EBRT (46 Gy) plus 12 months of ADT combined with an LDR brachytherapy boost significantly improved biochemical progression-free survival compared with dose-escalated EBRT (78 Gy) alone (9-year bPFS 83% vs 62%, HR 0.47, p < 0.001).",
+        "Brachytherapy boost carried higher cumulative incidence of late Grade 3 genitourinary toxicity (18.4% vs 5.2%, p < 0.001), requiring careful patient selection and baseline urinary symptom counseling."
+      ],
+      "clinical_recommendation": "In fit patients with high-risk or unfavorable intermediate-risk localized prostate cancer receiving EBRT and ADT, consider brachytherapy boost (LDR or HDR) to maximize biochemical control while counseling on increased late GU toxicity."
+    },
+    {
+      "source_id": "STAMPEDE-M0-ABIRATERONE",
+      "title": "STAMPEDE (Abiraterone M0 Cohort): Abiraterone Acetate and Prednisolone with or without Enzalutamide for High-Risk Non-Metastatic Prostate Cancer",
+      "organization": "MRC CTU / STAMPEDE Investigators",
+      "source_type": "trial",
+      "edition_or_version": "Phase III Platform RCT (Attard et al., Lancet 2022)",
+      "publication_date": "2022-01-29",
+      "jurisdiction": "International",
+      "disease_site": "prostate",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Urologic Oncology"
+      ],
+      "topics": [
+        "prostate cancer",
+        "high-risk non-metastatic prostate cancer",
+        "abiraterone",
+        "ADT",
+        "metastasis-free survival",
+        "overall survival"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(21)02437-5",
+      "stage_criteria": "High-risk non-metastatic (M0) prostate cancer: node-positive (N1) or node-negative (N0) with >=2 high-risk features (cT3-T4, Gleason 8-10, PSA >=40 ng/mL)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "ADT + local RT alone",
+        "ADT + local RT + 2 years abiraterone + prednisolone (+/- enzalutamide)"
+      ],
+      "endpoints": {
+        "primary": "Metastasis-free survival (6-year MFS 82% vs 69%, HR 0.53, p < 0.0001)",
+        "secondary": "Overall survival (6-year OS 86% vs 77%, HR 0.60, p < 0.0001)"
+      },
+      "key_passages": [
+        "Adding 2 years of abiraterone acetate plus prednisolone to standard ADT and prostate radiotherapy significantly improved metastasis-free survival (6-year MFS 82% vs 69%, HR 0.53, p < 0.0001) and overall survival (6-year OS 86% vs 77%, HR 0.60, p < 0.0001) in high-risk M0 prostate cancer.",
+        "Eligibility for non-metastatic intensification requires N1 disease or at least two high-risk features among cT3-T4, Gleason score 8-10, or PSA >=40 ng/mL."
+      ],
+      "clinical_recommendation": "For high-risk non-metastatic (M0) prostate cancer meeting STAMPEDE criteria (N1 or >=2 of cT3-T4, Gleason 8-10, PSA >=40 ng/mL), add 2 years of abiraterone + prednisolone to ADT and definitive radiotherapy."
+    },
+    {
+      "source_id": "OPRA",
+      "title": "OPRA: Organ Preservation in Patients With Rectal Adenocarcinoma Treated With Total Neoadjuvant Therapy",
+      "organization": "Memorial Sloan Kettering / OPRA Consortium",
+      "source_type": "trial",
+      "edition_or_version": "Phase II Randomized Trial (Garcia-Aguilar et al., JCO 2022 / Verheij et al., JCO 2024)",
+      "publication_date": "2022-08-01",
+      "jurisdiction": "International",
+      "disease_site": "colorectal",
+      "specialties": [
+        "Radiation Oncology",
+        "Medical Oncology",
+        "Surgical Oncology"
+      ],
+      "topics": [
+        "rectal cancer",
+        "total neoadjuvant therapy",
+        "organ preservation",
+        "watch and wait",
+        "consolidation chemotherapy",
+        "chemoradiation"
+      ],
+      "doi_or_url": "https://doi.org/10.1200/JCO.22.00032",
+      "stage_criteria": "Stage II-III locally advanced rectal adenocarcinoma (cT3-4 N0 or cTany N1-2 M0)",
+      "level_of_evidence": "Level II (Randomized Phase II Trial)",
+      "trial_arms": [
+        "Induction chemotherapy -> CRT + Watch-and-Wait/TME",
+        "CRT -> consolidation chemotherapy + Watch-and-Wait/TME"
+      ],
+      "endpoints": {
+        "primary": "Disease-free survival (equivalent between arms)",
+        "organ_preservation": "5-year TME-free survival 54% (consolidation) vs 39% (induction)"
+      },
+      "key_passages": [
+        "In Stage II-III rectal adenocarcinoma, total neoadjuvant therapy (TNT) with long-course chemoradiation followed by consolidation chemotherapy achieved higher 3-year and 5-year TME-free organ preservation (53% vs 41% at 3 years; 54% vs 39% at 5 years) than induction chemotherapy followed by chemoradiation.",
+        "Disease-free survival and distant metastasis-free survival were equivalent between induction and consolidation TNT sequences, supporting Watch-and-Wait surveillance in clinical complete responders."
+      ],
+      "clinical_recommendation": "When organ preservation (Watch-and-Wait) is a priority in Stage II-III rectal adenocarcinoma, prefer TNT sequencing with chemoradiation followed by consolidation chemotherapy."
+    },
+    {
+      "source_id": "DE-ESCALATE-HPV",
+      "title": "De-ESCALaTE HPV: Radiotherapy plus Cisplatin or Cetuximab in Low-Risk Human Papillomavirus-Positive Oropharyngeal Cancer",
+      "organization": "University of Birmingham / CRUK",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Mehanna et al., Lancet 2019)",
+      "publication_date": "2019-01-05",
+      "jurisdiction": "International",
+      "disease_site": "head_and_neck",
+      "specialties": [
+        "Radiation Oncology",
+        "Medical Oncology",
+        "Head and Neck Surgery"
+      ],
+      "topics": [
+        "oropharyngeal cancer",
+        "HPV-positive",
+        "p16-positive",
+        "cisplatin",
+        "cetuximab",
+        "de-escalation"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(18)32752-1",
+      "stage_criteria": "HPV/p16-positive low-risk oropharyngeal squamous cell carcinoma (non-smoker or <10 pack-year smoker)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "IMRT 70 Gy + high-dose cisplatin (100 mg/m2 q3w)",
+        "IMRT 70 Gy + cetuximab"
+      ],
+      "endpoints": {
+        "primary": "Severe (Grade 3-5) toxicity (similar between arms)",
+        "survival": "2-year OS 97.5% (cisplatin) vs 89.4% (cetuximab), HR 5.0, p=0.001"
+      },
+      "key_passages": [
+        "In HPV/p16-positive oropharyngeal SCC, cetuximab plus radiotherapy resulted in significantly worse 2-year overall survival (89.4% vs 97.5%, HR 5.0, p=0.001) and higher 2-year recurrence (16.1% vs 6.0%) compared with cisplatin plus radiotherapy.",
+        "Overall severe (Grade 3-5) acute and late toxicity rates were similar between cetuximab and cisplatin arms, establishing that cetuximab should not replace cisplatin in cisplatin-eligible HPV-positive oropharyngeal cancer."
+      ],
+      "clinical_recommendation": "Do not substitute cetuximab for high-dose cisplatin during definitive chemoradiation in cisplatin-eligible patients with HPV/p16-positive oropharyngeal SCC."
+    },
+    {
+      "source_id": "KEYNOTE-A18",
+      "title": "ENGOT-cx11/GOG-3047/KEYNOTE-A18: Pembrolizumab plus Chemoradiotherapy for High-Risk Locally Advanced Cervical Cancer",
+      "organization": "ENGOT / GOG / Merck",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Lorusso et al., Lancet 2024)",
+      "publication_date": "2024-04-06",
+      "jurisdiction": "International",
+      "disease_site": "gynecologic",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Gynecologic Oncology"
+      ],
+      "topics": [
+        "cervical cancer",
+        "locally advanced cervical cancer",
+        "pembrolizumab",
+        "chemoradiation",
+        "brachytherapy",
+        "FIGO IIIC1"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S0140-6736(24)00317-9",
+      "stage_criteria": "Newly diagnosed high-risk locally advanced cervical cancer (FIGO 2014 IB2-IIB node-positive, or III-IVA regardless of nodal status; includes FIGO 2018 IIIC1)",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Cisplatin CRT + brachytherapy + placebo",
+        "Cisplatin CRT + brachytherapy + concurrent/maintenance pembrolizumab"
+      ],
+      "endpoints": {
+        "primary": "Progression-free survival (24-month PFS 68% vs 57%, HR 0.70, p=0.0020) and Overall survival"
+      },
+      "key_passages": [
+        "Adding concurrent and maintenance pembrolizumab to cisplatin-based chemoradiation and brachytherapy significantly improved progression-free survival (24-month PFS 68% vs 57%, HR 0.70, p=0.0020) and overall survival in high-risk locally advanced cervical cancer.",
+        "Benefit was consistent in node-positive and FIGO stage III-IVA populations receiving definitive EBRT plus image-guided brachytherapy."
+      ],
+      "clinical_recommendation": "In newly diagnosed high-risk locally advanced cervical cancer (including FIGO 2018 IIIC1), consider adding pembrolizumab to concurrent cisplatin chemoradiation and brachytherapy followed by maintenance pembrolizumab."
+    },
+    {
+      "source_id": "EMBRACE-II",
+      "title": "EMBRACE-II / retroEMBRACE: Image-Guided Adaptive Brachytherapy (IGABT) and IMRT/VMAT in Locally Advanced Cervical Cancer",
+      "organization": "GEC-ESTRO / EMBRACE Collaborative Group",
+      "source_type": "trial",
+      "edition_or_version": "Prospective Multicenter Cohort & Protocol (Pötter et al., Lancet Oncol 2021)",
+      "publication_date": "2021-04-01",
+      "jurisdiction": "International",
+      "disease_site": "gynecologic",
+      "specialties": [
+        "Radiation Oncology",
+        "Gynecologic Oncology",
+        "Medical Physics"
+      ],
+      "topics": [
+        "cervical cancer",
+        "MRI-guided adaptive brachytherapy",
+        "IGABT",
+        "HR-CTV",
+        "IMRT",
+        "nodal boost"
+      ],
+      "doi_or_url": "https://doi.org/10.1016/S1470-2045(20)30753-1",
+      "stage_criteria": "Locally advanced cervical cancer treated with definitive cisplatin chemoradiation and MRI-guided adaptive brachytherapy",
+      "level_of_evidence": "Level II (Large Prospective Multicenter Study)",
+      "trial_arms": [
+        "Prospective IMRT/VMAT + concurrent cisplatin + MRI-guided IGABT (HR-CTV D90 >=85-90 Gy EQD2)"
+      ],
+      "endpoints": {
+        "primary": "5-year local control 92% across all stages with low severe late OAR morbidity"
+      },
+      "key_passages": [
+        "MRI-guided adaptive brachytherapy (IGABT) targeting HR-CTV D90 >= 85-90 Gy EQD2 alongside IMRT/VMAT and concurrent cisplatin achieved 5-year local control of 92% across all stages with limited severe late morbidity.",
+        "Simultaneous integrated boost (SIB) to involved pelvic/para-aortic lymph nodes combined with strict OAR EQD2 constraints (bladder D2cc <80-90 Gy, rectum/sigmoid D2cc <65-75 Gy) optimizes nodal control while preserving pelvic organ function."
+      ],
+      "clinical_recommendation": "Deliver definitive IMRT/VMAT with concurrent cisplatin and MRI-guided adaptive brachytherapy targeting HR-CTV D90 >= 85-90 Gy EQD2 and respecting GEC-ESTRO OAR dose constraints."
+    },
+    {
+      "source_id": "RXPONDER",
+      "title": "RxPONDER (SWOG S1007): 21-Gene Assay to Inform Adjuvant Chemotherapy in Node-Positive, HR-Positive, HER2-Negative Breast Cancer",
+      "organization": "SWOG Cancer Research Network",
+      "source_type": "trial",
+      "edition_or_version": "Phase III RCT (Kalinsky et al., NEJM 2021)",
+      "publication_date": "2021-12-16",
+      "jurisdiction": "International",
+      "disease_site": "breast",
+      "specialties": [
+        "Medical Oncology",
+        "Radiation Oncology",
+        "Surgical Oncology"
+      ],
+      "topics": [
+        "breast cancer",
+        "HR-positive",
+        "HER2-negative",
+        "node-positive",
+        "Oncotype DX",
+        "adjuvant chemotherapy"
+      ],
+      "doi_or_url": "https://doi.org/10.1056/NEJMoa2108873",
+      "stage_criteria": "HR-positive (ER+/PR+), HER2-negative breast cancer with 1-3 positive axillary lymph nodes (pN1) and Oncotype DX recurrence score <=25",
+      "level_of_evidence": "Level I (Randomized Controlled Trial)",
+      "trial_arms": [
+        "Endocrine therapy alone",
+        "Adjuvant chemotherapy followed by endocrine therapy"
+      ],
+      "endpoints": {
+        "primary": "Invasive disease-free survival (postmenopausal 5-year iDFS 91.9% vs 91.3%; premenopausal 93.9% vs 89.0%, HR 0.60)"
+      },
+      "key_passages": [
+        "Among postmenopausal women with HR-positive, HER2-negative breast cancer, 1-3 positive lymph nodes, and a 21-gene recurrence score of 0-25, adjuvant chemotherapy plus endocrine therapy did not improve invasive disease-free survival over endocrine therapy alone (5-year iDFS 91.9% vs 91.3%).",
+        "In premenopausal women with 1-3 positive nodes and recurrence score <=25, adding chemotherapy improved 5-year invasive disease-free survival (93.9% vs 89.0%, HR 0.60, p=0.002)."
+      ],
+      "clinical_recommendation": "In postmenopausal patients with ER-positive, HER2-negative breast cancer, 1-3 positive nodes, and Oncotype DX RS <=25, adjuvant chemotherapy may be safely omitted in favor of endocrine therapy alone; premenopausal patients derive iDFS benefit from chemotherapy."
+    },
+    {
+      "source_id": "ACOSOG-Z1071",
+      "title": "ACOSOG Z1071 (Alliance): Sentinel Lymph Node Surgery After Neoadjuvant Chemotherapy in Node-Positive Breast Cancer",
+      "organization": "Alliance for Clinical Trials in Oncology",
+      "source_type": "trial",
+      "edition_or_version": "Phase II Multicenter Trial (Boughey et al., JAMA 2013)",
+      "publication_date": "2013-10-09",
+      "jurisdiction": "United States",
+      "disease_site": "breast",
+      "specialties": [
+        "Surgical Oncology",
+        "Radiation Oncology",
+        "Medical Oncology"
+      ],
+      "topics": [
+        "breast cancer",
+        "neoadjuvant chemotherapy",
+        "sentinel lymph node biopsy",
+        "cN1",
+        "axillary staging",
+        "false-negative rate"
+      ],
+      "doi_or_url": "https://doi.org/10.1001/jama.2013.278932",
+      "stage_criteria": "Clinically node-positive (cN1) breast cancer undergoing neoadjuvant chemotherapy",
+      "level_of_evidence": "Level II (Prospective Multicenter Trial)",
+      "trial_arms": [
+        "SLN biopsy + completion ALND after neoadjuvant chemotherapy"
+      ],
+      "endpoints": {
+        "primary": "False-negative rate (12.6% overall with >=2 SLNs; <10% with dual tracer, >=3 SLNs, or clipped node retrieval)"
+      },
+      "key_passages": [
+        "In cN1 breast cancer treated with neoadjuvant chemotherapy, sentinel lymph node (SLN) biopsy had an overall false-negative rate of 12.6% when >=2 SLNs were examined, improving below 10% when dual-tracer mapping and >=3 SLNs (or retrieval of the clipped biopsied node) were used.",
+        "Targeted axillary dissection (removing the clipped node plus SLNs) reduces the false-negative rate for post-neoadjuvant axillary staging."
+      ],
+      "clinical_recommendation": "After neoadjuvant chemotherapy in initially cN1 breast cancer, SLN staging requires dual-tracer mapping, removal of >=3 sentinel nodes, and retrieval of the clipped node to keep the false-negative rate <10%."
     }
   ]
 }

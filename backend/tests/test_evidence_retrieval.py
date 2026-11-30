@@ -533,3 +533,150 @@ def test_biomarker_and_setting_filter_excludes_katherine_for_her2_negative_breas
     # Evidence-exempt roles must receive [] (no clinical-trial RAG injection)
     assert engine.retrieve_evidence_for_role("PP-01", her2_neg_case, limit=5) == []
     assert engine.retrieve_evidence_for_role("SV-02", her2_neg_case, limit=5) == []
+
+
+def test_new_landmark_trials_retrieve_by_site_and_do_not_leak() -> None:
+    """All newly added landmark trials retrieve for matching sites/biomarkers without cross-site leakage."""
+    from app.services.evidence_retrieval import _extract_case_biomarker_setting_flags, _is_passage_biomarker_setting_compatible
+
+    indexer = MedicalLibraryIndexer(library_dir=".", db_path=":memory:")
+    engine = EvidenceRetrievalEngine(indexer=indexer)
+
+    site_expectations = [
+        (
+            "RO-01",
+            _make_case(
+                primary_site="Prostate",
+                histology="Prostate acinar adenocarcinoma, Gleason 4+4=8",
+                case_summary="67-year-old male with high-risk localized prostate cancer cT3a N0 M0, PSA 24.5, EBRT + HDR brachytherapy boost + ADT + abiraterone.",
+            ),
+            {"ASCENDE-RT", "STAMPEDE-M0-ABIRATERONE"},
+        ),
+        (
+            "RO-01",
+            _make_case(
+                primary_site="Rectum",
+                histology="Rectal adenocarcinoma, pMMR/MSS",
+                case_summary="58-year-old male with Stage IIIB cT3 N1 M0 rectal adenocarcinoma considering TNT, consolidation chemotherapy, Watch-and-Wait organ preservation.",
+            ),
+            {"OPRA"},
+        ),
+        (
+            "MO-01",
+            _make_case(
+                primary_site="Oropharynx (Tonsil)",
+                histology="Squamous cell carcinoma, p16-positive (HPV-associated)",
+                case_summary="56-year-old male never-smoker with p16-positive HPV-associated right tonsil cT2 N1 M0 SCC considering cisplatin vs cetuximab chemoradiation.",
+            ),
+            {"RTOG-1016", "DE-ESCALATE-HPV"},
+        ),
+        (
+            "RO-01",
+            _make_case(
+                primary_site="Cervix",
+                histology="Cervical squamous cell carcinoma",
+                case_summary="48-year-old female with FIGO 2018 IIIC1 locally advanced cervical cancer treated with IMRT, cisplatin, pembrolizumab, and MRI-guided adaptive brachytherapy (IGABT HR-CTV).",
+            ),
+            {"KEYNOTE-A18", "EMBRACE-II"},
+        ),
+        (
+            "MO-01",
+            _make_case(
+                primary_site="Breast",
+                histology="Invasive ductal carcinoma, ER-positive, PR-positive, HER2-negative",
+                case_summary="54-year-old female with ER+ HER2- pN1 breast cancer, Oncotype DX RS 18, considering RxPONDER adjuvant endocrine vs chemotherapy.",
+            ),
+            {"RXPONDER"},
+        ),
+        (
+            "SO-01",
+            _make_case(
+                primary_site="Breast",
+                histology="Invasive ductal carcinoma, cN1",
+                case_summary="49-year-old female with cN1 breast cancer undergoing neoadjuvant chemotherapy followed by sentinel lymph node biopsy (SLNB) and clipped node dissection.",
+            ),
+            {"ACOSOG-Z1071"},
+        ),
+    ]
+
+    all_new_ids = {
+        "ASCENDE-RT",
+        "STAMPEDE-M0-ABIRATERONE",
+        "OPRA",
+        "RTOG-1016",
+        "DE-ESCALATE-HPV",
+        "KEYNOTE-A18",
+        "EMBRACE-II",
+        "RXPONDER",
+        "ACOSOG-Z1071",
+    }
+
+    same_site_ids = {
+        "Prostate": {"ASCENDE-RT", "STAMPEDE-M0-ABIRATERONE"},
+        "Rectum": {"OPRA"},
+        "Oropharynx (Tonsil)": {"RTOG-1016", "DE-ESCALATE-HPV"},
+        "Cervix": {"KEYNOTE-A18", "EMBRACE-II"},
+        "Breast": {"RXPONDER", "ACOSOG-Z1071"},
+    }
+
+    for role_id, case, expected_ids in site_expectations:
+        passages = engine.retrieve_evidence_for_role(role_id, case, limit=25)
+        found_ids = {p.source_id for p in passages}
+        missing = expected_ids - found_ids
+        assert not missing, f"Expected {missing} for {case.primary_site}/{role_id}, got {found_ids}"
+        leaked = (found_ids & all_new_ids) - same_site_ids[case.primary_site]
+        assert not leaked, f"Cross-site leakage {leaked} for {case.primary_site}/{role_id}"
+
+    # Verify lung case gets zero leakage from any of the 9 site-specific trials
+    lung_case = _make_case(
+        primary_site="Lung (Right Upper Lobe)",
+        histology="Lung adenocarcinoma",
+        case_summary="64-year-old male with unresectable Stage IIIB cT3 N2 M0 NSCLC treated with dCRT and durvalumab.",
+    )
+    lung_ids = {p.source_id for p in engine.retrieve_evidence_for_role("RO-01", lung_case, limit=25)}
+    assert not (lung_ids & all_new_ids)
+
+    # Verify biomarker/setting negative guards
+    er_neg_flags = _extract_case_biomarker_setting_flags(
+        _make_case(primary_site="Breast", histology="Triple-negative (ER-negative, PR-negative, HER2-negative)")
+    )
+    assert not _is_passage_biomarker_setting_compatible(er_neg_flags, "RxPONDER adjuvant chemo in HR+ breast", "RXPONDER")
+
+    hpv_neg_flags = _extract_case_biomarker_setting_flags(
+        _make_case(primary_site="Oropharynx", histology="p16-negative HPV-negative SCC")
+    )
+    assert not _is_passage_biomarker_setting_compatible(hpv_neg_flags, "Cetuximab vs cisplatin in HPV+", "RTOG-1016")
+    assert not _is_passage_biomarker_setting_compatible(hpv_neg_flags, "De-ESCALaTE HPV", "DE-ESCALATE-HPV")
+
+    m1_prostate_flags = _extract_case_biomarker_setting_flags(
+        _make_case(primary_site="Prostate", case_summary="Metastatic M1b castration-sensitive prostate cancer with bone metastases")
+    )
+    assert not _is_passage_biomarker_setting_compatible(m1_prostate_flags, "High-risk M0 prostate cancer", "STAMPEDE-M0-ABIRATERONE")
+
+
+def test_polish_summary_card_strips_source_ids_and_truncates_at_sentence() -> None:
+    """summary_cards polish strips [source_id: ...] tags and truncates cleanly at sentence boundaries."""
+    from app.services.chair_report_quality import polish_summary_card
+
+    raw = (
+        "Deliver definitive IMRT/VMAT 78 Gy in 39 fractions with ADT [source_id: STAMPEDE-M0-ABIRATERONE]. "
+        "Consider HDR brachytherapy boost in fit patients [source_id: ASCENDE-RT].<br>"
+        + ("Extra trailing detail word " * 30)
+    )
+    polished = polish_summary_card(raw, limit=220)
+    assert "[source_id:" not in polished.lower()
+    assert "<br" not in polished.lower()
+    assert not polished.endswith("…")
+    assert polished.endswith(".")
+    assert len(polished) <= 220
+
+
+def test_prostate_modality_guardrail_in_prompt() -> None:
+    """Runtime RO/MO prompts explicitly forbid labeling prostate EBRT+ADT as dCRT or applying DIBH."""
+    from app.agents.catalog import PARTICIPATING_AGENT_PROFILES, compose_agent_system_prompt
+
+    ro_profile = next(p for p in PARTICIPATING_AGENT_PROFILES if p["agent_id"] == "RO-01")
+    prompt = compose_agent_system_prompt(ro_profile)
+    assert "SITE-MODALITY GUARDRAIL" in prompt
+    assert "concurrent chemoradiation (dCRT)" in prompt
+    assert "DIBH" in prompt

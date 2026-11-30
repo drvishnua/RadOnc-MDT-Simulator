@@ -64,6 +64,43 @@ def load_reference_catalogue(path: pathlib.Path | None = None) -> list[Reference
                         seen.add(item.source_id.upper())
             except Exception as exc:
                 logger.warning("Failed to merge library indexer entries into reference catalogue: %s", exc)
+
+            # Merge landmark trials from evidence_catalogues/landmark_trials.json
+            try:
+                from app.services.trials_systemic_service import load_landmark_trials
+
+                for trial in load_landmark_trials():
+                    sid = str(trial.get("source_id") or "").strip()
+                    if not sid or sid.upper() in seen:
+                        continue
+                    raw_kps = trial.get("key_passages") or []
+                    kps = [
+                        {"passage_id": f"{sid}-P{idx + 1}", "text": str(kp)}
+                        for idx, kp in enumerate(raw_kps)
+                        if str(kp).strip()
+                    ]
+                    topics = list(trial.get("topics") or [])
+                    dsite = str(trial.get("disease_site") or "").strip()
+                    if dsite and dsite.lower() not in {t.lower() for t in topics}:
+                        topics.insert(0, dsite)
+                    entries.append(
+                        ReferenceEntry(
+                            source_id=sid,
+                            title=str(trial.get("title") or sid)[:500],
+                            organization=str(trial.get("organization") or "Landmark Oncology Trials")[:200],
+                            source_type="trial",
+                            edition_or_version=str(trial.get("edition_or_version") or "Landmark Trial")[:80],
+                            publication_date=str(trial.get("publication_date") or "2024-01-01"),
+                            jurisdiction=str(trial.get("jurisdiction") or "International")[:80],
+                            specialties=[str(s) for s in (trial.get("specialties") or [])],
+                            topics=[str(t) for t in topics],
+                            doi_or_url=str(trial.get("doi_or_url") or "https://pubmed.ncbi.nlm.nih.gov/")[:500],
+                            key_passages=kps,
+                        )
+                    )
+                    seen.add(sid.upper())
+            except Exception as exc:
+                logger.warning("Failed to merge landmark_trials.json into reference catalogue: %s", exc)
         return entries
     except (json.JSONDecodeError, OSError, ValueError):
         return []

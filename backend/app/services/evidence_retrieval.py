@@ -144,12 +144,14 @@ _EXTRA_SITE_KEYWORDS: dict[str, tuple[str, ...]] = {
         "mach-nc",
         "tax 323",
         "tax 324",
+        "de-escalate-hpv",
+        "rtog-1016",
     ),
     "lung": ("-nscl", "pacific", "rtog 0236", "meso"),
-    "gynecologic": ("gog-", "outback", "figo-"),
-    "breast": ("ebctcg", "nsabp", "mastectomy", "lumpectomy"),
-    "prostate": ("gleason",),
-    "colorectal": ("total mesorectal",),
+    "gynecologic": ("gog-", "outback", "figo-", "keynote-a18", "embrace-ii"),
+    "breast": ("ebctcg", "nsabp", "mastectomy", "lumpectomy", "rxponder", "acosog-z1071"),
+    "prostate": ("gleason", "ascende-rt", "stampede-m0-abiraterone"),
+    "colorectal": ("total mesorectal", "opra"),
     "gastrointestinal": (),
     "genitourinary": (),
     "cns": ("glioblastoma", "gbm"),
@@ -249,6 +251,18 @@ def _extract_case_biomarker_setting_flags(case: SyntheticCase) -> dict[str, bool
         or "ihc 3+" in text
         or "fish+" in text
     )
+    er_neg = bool(
+        re.search(r"\ber[\s\-]*(?:negative|neg|\-)\b", text)
+        or "triple-negative" in text
+        or "triple negative" in text
+    )
+    er_pos = bool(re.search(r"\ber[\s\-]*(?:positive|pos|\+)\b", text) or "hr-positive" in text)
+    hpv_neg = bool(re.search(r"\b(?:hpv|p16)[\s\-]*(?:negative|neg|\-)\b", text))
+    hpv_pos = bool(re.search(r"\b(?:hpv|p16)[\s\-]*(?:positive|pos|\+|associated)\b", text))
+    metastatic_m1 = bool(
+        re.search(r"\bm1[a-c]?\b", text)
+        or ("distant metastas" in text and "no distant metastas" not in text)
+    ) and not bool(re.search(r"\bm0\b", text) or "non-metastatic" in text)
     treatment_naive = any(
         k in text
         for k in (
@@ -262,6 +276,9 @@ def _extract_case_biomarker_setting_flags(case: SyntheticCase) -> dict[str, bool
     ) and "neoadjuvant" not in " ".join(getattr(case, "prior_treatment", None) or []).lower()
     return {
         "her2_negative": her2_neg and not her2_pos,
+        "er_negative": er_neg and not er_pos,
+        "hpv_negative": hpv_neg and not hpv_pos,
+        "metastatic_m1": metastatic_m1,
         "treatment_naive": treatment_naive,
     }
 
@@ -279,6 +296,15 @@ def _is_passage_biomarker_setting_compatible(
         if "her2-positive" in combined or "her2 positive" in combined:
             if "her2-negative" not in combined and "her2 negative" not in combined:
                 return False
+    if flags.get("er_negative"):
+        if "rxponder" in combined:
+            return False
+    if flags.get("hpv_negative"):
+        if "rtog-1016" in combined or "rtog 1016" in combined or "de-escalate-hpv" in combined:
+            return False
+    if flags.get("metastatic_m1"):
+        if "stampede-m0-abiraterone" in combined:
+            return False
     if flags.get("treatment_naive"):
         if any(m in combined for m in _POST_NEOADJUVANT_RESIDUAL_ONLY_MARKERS):
             return False
