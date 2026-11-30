@@ -104,13 +104,13 @@ def extract_tumor_size_cm(text: str) -> float | None:
     if not text:
         return None
     cleaned = re.sub(
-        r"(?:\d+\.?\d*|\.\d+)\s*(?:cm|mm)?\s*(?:node|nodes|lymph\s+node|adenopathy|level\s+[ivx1-6]+|station)",
+        r"(?:\d+(?:\.\d{1,3})?|\.\d{1,3})\s{0,3}(?:cm|mm)?\s{0,3}(?:node|nodes|lymph\s+node|adenopathy|level\s+[ivx1-6]+|station)",
         " ",
         text,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"(?:node|nodes|lymph\s+node|adenopathy|largest)\s*(?:measuring|is|of|:)?\s*(?:up\s+to\s*)?(?:\d+\.?\d*)\s*(?:cm|mm)",
+        r"(?:node|nodes|lymph\s+node|adenopathy|largest)(?:\s+(?:measuring|is|of)|:)?\s*(?:up\s+to\s+)?(?:\d+(?:\.\d{1,3})?)\s{0,3}(?:cm|mm)",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -128,7 +128,7 @@ def extract_tumor_size_cm(text: str) -> float | None:
                     return val
             except ValueError:
                 pass
-    m_mm = re.search(r"(\d+\.?\d*)\s*mm\s*(?:primary|tumor|mass|lesion)", cleaned, re.IGNORECASE)
+    m_mm = re.search(r"(\d+(?:\.\d{1,3})?)\s{0,3}mm\s+(?:primary|tumor|mass|lesion)", cleaned, re.IGNORECASE)
     if m_mm:
         try:
             val = round(float(m_mm.group(1)) / 10.0, 2)
@@ -374,7 +374,7 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         ebv = "negative"
 
     psa: float | None = None
-    m_psa = re.search(r"\bpsa\s*(?:of|is|:|=)?\s*(\d+\.?\d*)\b", blob)
+    m_psa = re.search(r"\bpsa(?:\s+(?:of|is)|[:=])?\s*(\d{1,5}(?:\.\d{1,3})?)\b", blob)
     if m_psa:
         try:
             psa = float(m_psa.group(1))
@@ -404,7 +404,7 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
     idh: Literal["mutant", "wildtype", "not_reported"] = "not_reported"
     if re.search(r"\bidh[\s\-]*(?:wild[\s\-]?type|wt|negative)\b", blob):
         idh = "wildtype"
-    elif re.search(r"\bidh[\s\-]*(?:1|2)?[\s\-]*(?:mutant|mutated|mut|positive)\b", blob):
+    elif re.search(r"\bidh(?:\s*[-/]?[12])?[\s\-]{1,3}(?:mutant|mutated|mut|positive)\b", blob):
         idh = "mutant"
 
     codel: Literal["codeleted", "intact", "not_reported"] = "not_reported"

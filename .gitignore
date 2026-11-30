@@ -35,7 +35,6 @@ temp/
 .local-logs/
 validation_artifacts/
 backend/validation_artifacts/
-backend/scripts/staging_benchmark/
 
 # Editor / operating system
 .vscode/

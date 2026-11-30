@@ -78,7 +78,7 @@ def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key:
             )
             and not bool(
                 re.search(
-                    r"\b(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)(?:\s+extension)?\s*(?::|is|=)?\s*(?:absent|none|negative|no|not\s+present)\b",
+                    r"\b(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)(?:\s+extension)?(?:\s*[:=]\s*|\s+is\s+|\s+)(?:absent|none|negative|no|not\s+present)\b",
                     combined,
                 )
             )
