@@ -35,8 +35,6 @@ temp/
 .local-logs/
 validation_artifacts/
 backend/validation_artifacts/
-backend/scripts/*_results.json
-backend/scripts/run_live_*.py
 
 # Editor / operating system
 .vscode/
