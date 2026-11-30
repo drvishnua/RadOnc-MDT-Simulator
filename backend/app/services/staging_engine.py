@@ -192,7 +192,7 @@ def derive_or_verify_staging(case: SyntheticCase, role_id: str = "") -> dict[str
 
         if provided_c_n:
             norm_prov_n = _normalize_n(str(provided_c_n))
-            if derived_n and norm_prov_n != derived_n:
+            if derived_n and norm_prov_n != derived_n and not derived_n.startswith(norm_prov_n):
                 discrepancies.append(f"Provided Clinical N ({provided_c_n}) differs from derived nodal category ({derived_n}).")
             else:
                 correlation_notes.append(f"Clinical N ({provided_c_n}) correlates with documented nodal examination ({node_details.get('description', 'clinical exam')}).")
@@ -298,21 +298,37 @@ def _extract_node_details(text: str, primary_laterality: str = "unspecified") ->
             "not assessed", "no node data", "node negative on pet", "pet-negative",
             "pet negative", "pet/ct negative", "pet negative lymph nodes",
         ]
-        clauses = [c.strip() for c in re.split(r"(?<!\d)\.(?!\d)|[;\n]+", lower_text) if c.strip()]
+        station_neg_re = re.compile(
+            r"\b(?:no|without|negative\s+for|free\s+of|absence\s+of|no\s+evidence\s+of)\s+"
+            r"(?:contralateral|para[- ]?aortic|paraaortic|supraclavicular|infraclavicular|"
+            r"lateral\s+pelvic\s+(?:side)?wall|pelvic\s+(?:side)?wall|distant)"
+            r"(?:\s+[a-z0-9-]{1,20}){0,2}\s+(?:lymph\s+nodes?|nodes?|lymphadenopathy|adenopathy|nodal\s+disease)\b",
+            re.IGNORECASE,
+        )
+        positive_node_evidence_re = re.compile(
+            r"\b(?:ipsilateral\s+mediastinal|subcarinal|stations?\s+\d|ebus-tbna\s+proven|"
+            r"biopsy[- ]proven|fdg[- ]avid|suspicious|enlarged|bulky|metastatic|positive)\b",
+            re.IGNORECASE,
+        )
+        clauses = [c.strip() for c in re.split(r"(?<!\d)\.(?!\d)|[,;\n]+", lower_text) if c.strip()]
         positive_clauses: list[str] = []
         for clause in clauses:
             if not any(k in clause for k in node_keywords):
                 continue
-            if any(neg in clause for neg in negative_node_patterns):
+            cleaned_clause = station_neg_re.sub(" ", clause).strip()
+            if not any(k in cleaned_clause for k in node_keywords):
                 continue
+            if any(neg in cleaned_clause for neg in negative_node_patterns):
+                if not positive_node_evidence_re.search(cleaned_clause):
+                    continue
             neg_prox_match = re.search(
-                r"\b(?:no|without|negative\s+for|free\s+of|no\s+evidence\s+of|no\s+fdg\s+uptake\s+in)\s+[^.;\n]{1,80}?\b(?:lymph\s*nodes?|nodes?|adenopathy|lymphadenopathy)\b",
-                clause,
+                r"\b(?:no|without|negative\s+for|free\s+of|no\s+evidence\s+of|no\s+fdg\s+uptake\s+in)\s+[^,.;\n]{1,50}?\b(?:lymph\s+nodes?|nodes?|adenopathy|lymphadenopathy)\b",
+                cleaned_clause,
                 re.IGNORECASE,
             )
-            if neg_prox_match:
+            if neg_prox_match and not positive_node_evidence_re.search(cleaned_clause):
                 continue
-            positive_clauses.append(clause)
+            positive_clauses.append(cleaned_clause)
 
         if not positive_clauses:
             return node_info
@@ -780,17 +796,29 @@ def _derive_n_stage(
     size = node_details.get("size_cm") or 2.5
     lat = node_details.get("laterality", "ipsilateral")
 
+    def _has_unnegated_nodal_term(terms: tuple[str, ...]) -> bool:
+        neg_re = re.compile(
+            r"(?:\bno\b|\bnot\b|\bwithout\b|\babsent\b|\babsence\s+of\b|\bnegative\s+for\b|\bfree\s+of\b|\bno\s+evidence\s+of\b)",
+            re.IGNORECASE,
+        )
+        for term in terms:
+            for m in re.finditer(re.escape(term), lower_text):
+                prefix = re.split(r"[,;.]", lower_text[max(0, m.start() - 40) : m.start()])[-1]
+                if not neg_re.search(prefix):
+                    return True
+        return False
+
     if resolved == "breast":
-        if any(k in lower_text for k in ("supraclavicular", "infraclavicular", "ipsilateral internal mammary and axillary")):
+        if _has_unnegated_nodal_term(("supraclavicular", "infraclavicular", "ipsilateral internal mammary and axillary")):
             return "N3"
-        if any(k in lower_text for k in ("fixed axillary", "matted axillary", "clinical n2")):
+        if _has_unnegated_nodal_term(("fixed axillary", "matted axillary", "clinical n2")):
             return "N2"
         return "N1"
 
     if resolved in ("lung_nsclc", "lung_sclc"):
-        if any(k in lower_text for k in ("contralateral mediastin", "supraclavicular", "scalene")):
+        if _has_unnegated_nodal_term(("contralateral mediastin", "supraclavicular", "scalene")):
             return "N3"
-        if any(k in lower_text for k in ("ipsilateral mediastin", "subcarinal", "carinal")):
+        if _has_unnegated_nodal_term(("ipsilateral mediastin", "subcarinal", "carinal", "stations 4r", "station 4r", "station 7")):
             return "N2"
         return "N1"
 
