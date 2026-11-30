@@ -1,3 +1,4 @@
+export type { PreMDTStagingAssessment, StagingUserResolution } from "./types.js";
 export type VmdtPageId = 'hall' | 'intake' | 'audit' | 'simulation' | 'decision' | 'past-cases' | 'agents' | 'settings';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';

@@ -64,6 +64,7 @@ def test_registry_covers_every_synthetic_case_value_field():
         "clinical_field_conflicts",
         "verified_stage",
         "verified_prognostic_stage",
+        "staging_resolution",
     }
     assert set(CLINICAL_FIELD_REGISTRY) == set(SyntheticCase.model_fields) - metadata_fields
 

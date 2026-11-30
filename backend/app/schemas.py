@@ -69,6 +69,14 @@ class InvestigationRecord(StrictModel):
     source_excerpt: str | None = Field(default=None, max_length=100000)
 
 
+class StagingUserResolution(StrictModel):
+    """Explicit Page 3 STG-00 discrepancy resolution persisted into the run/case snapshot."""
+
+    action: Literal["accepted_derived", "kept_provided_override", "edited_case"] | None = None
+    override_reason: str | None = Field(default=None, max_length=500)
+    resolved_at: str | None = Field(default=None, max_length=64)
+
+
 class SyntheticCase(StrictModel):
     """De-identified clinical case payload passed to specialist agents.
 
@@ -98,6 +106,7 @@ class SyntheticCase(StrictModel):
     staging_edition: str | None = Field(default=None, max_length=80)
     verified_stage: str | None = Field(default=None, max_length=160)
     verified_prognostic_stage: str | None = Field(default=None, max_length=160)
+    staging_resolution: StagingUserResolution | None = None
     performance_status: str | None = Field(default=None, max_length=80)
     performance_status_scale: str | None = Field(default=None, max_length=80)
     diagnosis_date: date | None = None

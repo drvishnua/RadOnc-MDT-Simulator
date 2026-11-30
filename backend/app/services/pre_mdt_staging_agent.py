@@ -8,7 +8,7 @@ Runs deterministically before the 49-role MDT simulation begins:
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas import SyntheticCase
@@ -37,6 +37,16 @@ class PreMDTStagingAssessment(BaseModel):
     provisional_stage_label: str
     prognostic_stage_label: str | None = None
     risk_group: str | None = None
+    anatomic_stage: dict[str, Any] | None = None
+    prognostic_stage: dict[str, Any] | None = None
+    clinical_risk_group: dict[str, Any] | None = None
+    extraction_method: Literal["hybrid_llm_verified", "deterministic_fallback"] = "deterministic_fallback"
+    prefix_validation: dict[str, Any] = Field(default_factory=dict)
+    mandatory_workup_audit: list[dict[str, str]] = Field(default_factory=list)
+    structured_discrepancies: list[dict[str, str]] = Field(default_factory=list)
+    user_resolution: dict[str, str | None] = Field(
+        default_factory=lambda: {"action": None, "override_reason": None, "resolved_at": None}
+    )
     clinical_findings_used: list[str] = Field(default_factory=list)
     discrepancies: list[str] = Field(default_factory=list)
     correlation_notes: list[str] = Field(default_factory=list)
@@ -163,7 +173,21 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
         if not has_provided:
             missing.append("Site-specific staging confirmation (site not mapped to deterministic TNM table).")
 
-    if verified_stage:
+    res_obj = getattr(case, "staging_resolution", None)
+    res_action = getattr(res_obj, "action", None)
+    res_reason = getattr(res_obj, "override_reason", None)
+
+    if res_action == "kept_provided_override" and has_provided:
+        mode = "verified_concordant"
+        prov_lbl = f"{provided_t or ''} {provided_n or ''} {provided_m or ''} ({provided_group or ''})".strip()
+        provisional_stage_label = verified_stage or prov_lbl or provisional_stage_label
+        summary = (
+            f"User retained provided staging ({provisional_stage_label}) via Page 3 override"
+            + (f": {res_reason}" if res_reason else ".")
+        )
+        if res_reason:
+            correlation_notes.append(f"User override reason: {res_reason}")
+    elif verified_stage:
         mode: Literal[
             "provisional_derived",
             "verified_concordant",
@@ -211,6 +235,13 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
         case, applicable_system, t_tok, n_tok, m_tok
     )
 
+    res_obj = getattr(case, "staging_resolution", None)
+    user_resolution = {
+        "action": getattr(res_obj, "action", None),
+        "override_reason": getattr(res_obj, "override_reason", None),
+        "resolved_at": getattr(res_obj, "resolved_at", None),
+    }
+
     return PreMDTStagingAssessment(
         staging_locked=True,
         status=site_status,
@@ -233,6 +264,14 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
         provisional_stage_label=provisional_stage_label,
         prognostic_stage_label=prognostic_stage_label,
         risk_group=risk_group,
+        anatomic_stage=raw.get("anatomic_stage"),
+        prognostic_stage=raw.get("prognostic_stage"),
+        clinical_risk_group=raw.get("clinical_risk_group"),
+        extraction_method=raw.get("extraction_method") or "deterministic_fallback",
+        prefix_validation=raw.get("prefix_validation") or {},
+        mandatory_workup_audit=list(raw.get("mandatory_workup_audit") or []),
+        structured_discrepancies=list(raw.get("structured_discrepancies") or []),
+        user_resolution=user_resolution,
         clinical_findings_used=findings,
         discrepancies=discrepancies,
         correlation_notes=correlation_notes,
@@ -240,3 +279,6 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
         missing_prognostic_factors=missing_prognostic,
         summary=summary,
     )
+
+
+PreMdtStagingOutput = PreMDTStagingAssessment
