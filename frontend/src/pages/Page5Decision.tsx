@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Check, Copy, FileDown, FileJson, PlusCircle, Sparkles } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, Copy, FileDown, FileJson, PlusCircle, Sparkles } from "lucide-react";
+import { EvidenceDrawerModal } from "../components/EvidenceDrawerModal.js";
+import type { LandmarkTrial } from "../clinicalEvidence.js";
 import type { ArchivedCase } from "../virtualMdtTypes.js";
 
 interface Page5DecisionProps {
@@ -11,6 +13,7 @@ interface Page5DecisionProps {
   onExportPdf: () => void;
   onExportJson: () => void;
   onStartNewCase: () => void;
+  onExploreEvidenceGrid?: () => void;
 }
 
 export const Page5Decision: React.FC<Page5DecisionProps> = ({ onExportCompletePdf,
@@ -19,10 +22,13 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({ onExportCompletePd
   onExportPdf,
   onExportJson,
   onStartNewCase,
+  onExploreEvidenceGrid,
 }) => {
   const [synthesizing, setSynthesizing] = useState(true);
   const [showWeighting, setShowWeighting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
+  const [inspectingTrial, setInspectingTrial] = useState<LandmarkTrial | null>(null);
 
   useEffect(() => {
     setSynthesizing(true);
@@ -349,7 +355,15 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({ onExportCompletePd
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="mt-3 flex shrink-0 items-center justify-end gap-3">
+          <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setEvidenceDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Verify Citations &amp; Evidence
+            </button>
             <button
               type="button"
               onClick={onExportPdf}
@@ -393,6 +407,24 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({ onExportCompletePd
           </div>
         </div>
       </div>
+
+      {evidenceDrawerOpen && (
+        <EvidenceDrawerModal
+          inspectingTrial={inspectingTrial}
+          onSelectTrial={setInspectingTrial}
+          onClose={() => setEvidenceDrawerOpen(false)}
+          reportText={[
+            caseRecord.primaryRecommendation,
+            caseRecord.clinicalRationale,
+            caseRecord.evidenceSummary,
+            caseRecord.radiationPlan,
+            caseRecord.systemicPlan,
+          ]
+            .filter(Boolean)
+            .join("\n")}
+          onExploreEvidenceGrid={onExploreEvidenceGrid}
+        />
+      )}
     </section>
   );
 };

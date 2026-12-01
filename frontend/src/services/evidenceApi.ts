@@ -1,0 +1,51 @@
+// evidenceApi.ts
+
+import { API_BASE } from '../caseFormHelpers.js';
+import type { EvidenceSearchParams, EvidenceSearchResponse, EvidenceStatsResponse, EvidenceItemOut, EvidenceSyncRequest, EvidenceSyncResponse, CitationVerifyRequest, CitationVerifyResponse } from '../types.js';
+
+export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    throw new Error(`HTTP error! status: ${res.status}, statusText: ${res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function fetchEvidenceGrid(params: EvidenceSearchParams = {}): Promise<EvidenceSearchResponse> {
+  const qs = new URLSearchParams();
+  for (const [key, val] of Object.entries(params)) {
+    if (val !== undefined && val !== null && val !== "") {
+      qs.set(key, String(val));
+    }
+  }
+  const suffix = qs.toString();
+  return requestJson<EvidenceSearchResponse>(`${API_BASE}/api/evidence${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function fetchEvidenceStats(): Promise<EvidenceStatsResponse> {
+  return requestJson<EvidenceStatsResponse>(`${API_BASE}/api/evidence/stats`);
+}
+
+export async function fetchEvidenceDetail(evidenceId: string): Promise<EvidenceItemOut> {
+  return requestJson<EvidenceItemOut>(`${API_BASE}/api/evidence/${encodeURIComponent(evidenceId)}`);
+}
+
+export async function syncEvidenceGrid(payload: EvidenceSyncRequest = {}): Promise<EvidenceSyncResponse> {
+  return requestJson<EvidenceSyncResponse>(`${API_BASE}/api/evidence/sync`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function verifyCitationsApi(payload: CitationVerifyRequest): Promise<CitationVerifyResponse> {
+  return requestJson<CitationVerifyResponse>(`${API_BASE}/api/evidence/verify-citations`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+}

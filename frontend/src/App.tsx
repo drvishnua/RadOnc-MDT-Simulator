@@ -18,6 +18,7 @@ import Page3Audit from "./pages/Page3Audit.js";
 import Page4Simulation from "./pages/Page4Simulation.js";
 import Page5Decision from "./pages/Page5Decision.js";
 import Page6PastCases from "./pages/Page6PastCases.js";
+import PageEvidenceGrid from "./pages/PageEvidenceGrid.js";
 import Page7Agents from "./pages/Page7Agents.js";
 import Page8Settings from "./pages/Page8Settings.js";
 import type {
@@ -1283,6 +1284,7 @@ export function App() {
                   )
                 }
                 onExportJson={() => exportCaseAsJson(activeDecisionCase)}
+                onExploreEvidenceGrid={() => setCurrentPage("evidence")}
                 onStartNewCase={() => {
                   setActiveIntakeSession(null);
                   setForm({ ...emptyForm });
@@ -1333,6 +1335,10 @@ export function App() {
                   setArchivedCases((prev) => prev.filter((item) => item.id !== id))
                 }
               />
+            )}
+
+            {currentPage === "evidence" && (
+              <PageEvidenceGrid onBackToHall={() => setCurrentPage("hall")} />
             )}
 
             {currentPage === "agents" && (

@@ -19,6 +19,8 @@ from app.schemas import (
     PatientCaseUpdateRequest, PatientRegistrationRequest, PatientRunRequest, SelectedAgentsRequest, SyntheticCase, CaseIntakeScreenRequest,
     IntakeSessionCreateRequest, IntakeEventRequest, IntakeAcceptRequest, IntakePromoteRequest,
     IntakeParseRequest, IntakeReplyRequest,
+    EvidenceItemOut, EvidenceSearchResponse, EvidenceSyncRequest, EvidenceSyncResponse,
+    EvidenceStatsResponse, CitationVerifyRequest, CitationVerifyResponse,
 )
 from app.services.case_integrity import build_case_validation_warnings
 from app.services.intake_screening import screen_case_intake
@@ -45,6 +47,15 @@ logger = logging.getLogger("radonc.agent")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from app.services.evidence.store import initialize_evidence_tables, seed_curated_landmark_trials
+        from app.services.evidence.sync_service import maybe_start_background_freshness_sync
+
+        initialize_evidence_tables()
+        seed_curated_landmark_trials()
+        maybe_start_background_freshness_sync()
+    except Exception as exc:
+        logger.warning("Evidence grid startup non-blocking warning: %s", exc)
     # Ensure Ollama daemon is running and model is verified on startup
     try:
         status = await ensure_ollama_service_and_model(auto_pull=True)
@@ -841,6 +852,85 @@ async def validate_case(case: SyntheticCase) -> CaseValidationResult:
     if not case.known_unknowns:
         warnings.append("No explicit known-unknowns were listed; review for missing case details.")
     return CaseValidationResult(valid=True, warnings=warnings)
+
+
+@app.get("/api/evidence/stats", response_model=EvidenceStatsResponse)
+async def evidence_stats() -> EvidenceStatsResponse:
+    from app.services.evidence.store import get_evidence_stats, initialize_evidence_tables, seed_curated_landmark_trials
+
+    initialize_evidence_tables()
+    if get_evidence_stats()["total_items"] == 0:
+        seed_curated_landmark_trials()
+    return EvidenceStatsResponse(**get_evidence_stats())
+
+
+@app.get("/api/evidence", response_model=EvidenceSearchResponse)
+async def list_evidence(
+    query: str | None = None,
+    disease_site: str | None = None,
+    source_type: str | None = None,
+    biomarker: str | None = None,
+    modality: str | None = None,
+    year_min: int | None = None,
+    year_max: int | None = None,
+    curated_only: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> EvidenceSearchResponse:
+    from app.services.evidence.store import initialize_evidence_tables, search_evidence, seed_curated_landmark_trials
+
+    initialize_evidence_tables()
+    res = search_evidence(
+        query=query,
+        disease_site=disease_site,
+        source_type=source_type,
+        biomarker=biomarker,
+        modality=modality,
+        year_min=year_min,
+        year_max=year_max,
+        curated_only=curated_only,
+        limit=max(1, min(200, limit)),
+        offset=max(0, offset),
+    )
+    if res["total"] == 0 and not any((query, disease_site, source_type, biomarker, modality, year_min, year_max)):
+        seed_curated_landmark_trials()
+        res = search_evidence(limit=max(1, min(200, limit)), offset=max(0, offset))
+    return EvidenceSearchResponse(**res)
+
+
+@app.get("/api/evidence/{evidence_id}", response_model=EvidenceItemOut)
+async def get_evidence_detail(evidence_id: str) -> EvidenceItemOut:
+    from app.services.evidence.store import get_evidence_item, initialize_evidence_tables
+
+    initialize_evidence_tables()
+    item = get_evidence_item(evidence_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Evidence item not found.")
+    return EvidenceItemOut(**item)
+
+
+@app.post("/api/evidence/sync", response_model=EvidenceSyncResponse)
+async def trigger_evidence_sync(request: EvidenceSyncRequest) -> EvidenceSyncResponse:
+    from app.services.evidence.sync_service import sync_evidence
+
+    res = sync_evidence(
+        disease_site=request.disease_site,
+        query=request.query,
+        providers=request.providers,
+        max_per_provider=request.max_per_provider,
+    )
+    return EvidenceSyncResponse(**res)
+
+
+@app.post("/api/evidence/verify-citations", response_model=CitationVerifyResponse)
+async def verify_evidence_citations(request: CitationVerifyRequest) -> CitationVerifyResponse:
+    from app.services.evidence.citation_gate import verify_citations_against_grid
+
+    res = verify_citations_against_grid(
+        request.text,
+        allowed_ids=set(request.allowed_ids or []),
+    )
+    return CitationVerifyResponse(**res)
 
 
 def mount_frontend_assets(application: FastAPI, dist_directory: Path) -> bool:
