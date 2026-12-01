@@ -247,6 +247,37 @@ export type PatientCaseVersion = {
   case: SyntheticCasePayload;
 };
 
+export type PhiAlert = {
+  category: string;
+  severity: "high" | "medium" | string;
+  match_preview: string;
+  reason: string;
+};
+
+export type SafetyFlag = {
+  code: string;
+  severity: "critical" | "high" | "medium" | string;
+  title: string;
+  detail: string;
+  domain: string;
+};
+
+export type IntakeParseRequest = {
+  raw_text: string;
+  use_llm?: boolean;
+};
+
+export type IntakeParseResponse = {
+  raw_text: string;
+  normalized_text: string;
+  normalizer_trace: string[];
+  extracted_fields: Record<string, unknown>;
+  field_states: Record<string, string>;
+  phi_alerts: PhiAlert[];
+  safety_flags: SafetyFlag[];
+  extraction_method: string;
+};
+
 export type IntakeQuestion = { domain: string; question: string; field_id?: string; priority?: string };
 export type IntakeGap = { domain: string; field_id: string; status: string };
 export type IntakeScreening = {
@@ -256,7 +287,59 @@ export type IntakeScreening = {
   case_snapshot: SyntheticCasePayload;
   staging_audit?: PreMDTStagingAssessment | null;
   disclaimer: string;
+  phi_alerts?: PhiAlert[];
+  safety_flags?: SafetyFlag[];
+  next_question?: IntakeQuestion | null;
+  intake_readiness_score?: number;
+  normalizer_trace?: string[];
 };
+
+export type IntakeSessionState = {
+  session_id: string;
+  state: string;
+  registry_version: string;
+  case: SyntheticCasePayload;
+  case_snapshot_sha256: string;
+  declined_domains: string[];
+  screening: IntakeScreening;
+  events: Array<{
+    event_id: string;
+    sequence_number: number;
+    event_type: string;
+    payload: Record<string, unknown>;
+    event_sha256: string;
+    created_at: string;
+  }>;
+  event_count: number;
+  created_at: string;
+  updated_at: string;
+  accepted_at?: string | null;
+  patient_id?: string | null;
+  case_version_id?: string | null;
+};
+
+export type IntakeReplyRequest = {
+  reply_text: string;
+  active_domain?: string | null;
+  active_field_id?: string | null;
+};
+
+export type IntakeReplyEvent = {
+  event_type: "ANSWER" | "CORRECTION" | "DECLINE_DOMAIN" | string;
+  field_id?: string | null;
+  value?: unknown;
+  domain?: string | null;
+  data_state: string;
+};
+
+export type IntakeReplyResponse = {
+  session: IntakeSessionState;
+  applied_events: IntakeReplyEvent[];
+  next_question: IntakeQuestion | null;
+  phi_alerts: PhiAlert[];
+  safety_flags: SafetyFlag[];
+};
+
 export type PendingIntake = {
   session_id: string;
   createNewPatient: boolean;

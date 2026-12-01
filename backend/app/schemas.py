@@ -332,3 +332,18 @@ class IntakePromoteRequest(StrictModel):
 
     patient_name: str = Field(min_length=2, max_length=120)
     patient_id: str | None = Field(default=None, min_length=36, max_length=36, pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+
+
+class IntakeParseRequest(StrictModel):
+    """Parse unstructured clinical text into structured intake fields, PHI alerts, and safety flags."""
+
+    raw_text: str = Field(min_length=1, max_length=20000)
+    use_llm: bool = False
+
+
+class IntakeReplyRequest(StrictModel):
+    """Parse a conversational user reply and append structured events to an intake session."""
+
+    reply_text: str = Field(min_length=1, max_length=4000)
+    active_domain: str | None = Field(default=None, max_length=80)
+    active_field_id: str | None = Field(default=None, max_length=80)

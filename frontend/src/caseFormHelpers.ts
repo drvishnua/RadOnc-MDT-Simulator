@@ -1,5 +1,13 @@
 import { listToMultilineText, multilineTextToList } from "./caseDraft.js";
-import type { BatchRunSummary, PendingIntake, SyntheticCasePayload } from "./types.js";
+import type {
+  BatchRunSummary,
+  IntakeParseRequest,
+  IntakeParseResponse,
+  IntakeReplyRequest,
+  IntakeReplyResponse,
+  PendingIntake,
+  SyntheticCasePayload,
+} from "./types.js";
 
 export const CASE_DRAFT_KEY = "radonc-mdt-case-draft-v1";
 export const LEGACY_CASE_KEY = "radonc-mdt-last-case";
@@ -257,4 +265,33 @@ export function readPendingIntakePointer(): PendingIntake | null {
   } catch {
     return null;
   }
+}
+
+export async function parseIntakeTextApi(
+  payload: IntakeParseRequest,
+): Promise<IntakeParseResponse> {
+  const res = await fetch(`${API_BASE}/api/intakes/parse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`Intake parse failed (${res.status})`);
+  }
+  return (await res.json()) as IntakeParseResponse;
+}
+
+export async function replyToIntakeSessionApi(
+  sessionId: string,
+  payload: IntakeReplyRequest,
+): Promise<IntakeReplyResponse> {
+  const res = await fetch(`${API_BASE}/api/intakes/${sessionId}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`Intake reply failed (${res.status})`);
+  }
+  return (await res.json()) as IntakeReplyResponse;
 }
