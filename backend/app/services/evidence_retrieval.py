@@ -232,6 +232,8 @@ def _extract_case_biomarker_setting_flags(case: SyntheticCase) -> dict[str, bool
     text = " ".join(
         str(x or "")
         for x in (
+            getattr(case, "scenario_title", None),
+            getattr(case, "primary_site", None),
             getattr(case, "histology", None),
             getattr(case, "case_summary", None),
             getattr(case, "pathology_summary", None),
@@ -274,12 +276,41 @@ def _extract_case_biomarker_setting_flags(case: SyntheticCase) -> dict[str, bool
             "upfront",
         )
     ) and "neoadjuvant" not in " ".join(getattr(case, "prior_treatment", None) or []).lower()
+    lung_early_or_stage1_2 = bool(
+        re.search(r"\b(?:stage\s*i[ab]?|stage\s*ii[ab]?|c?t1[a-c]?n0|c?t2[ab]?n0)\b", text)
+    ) and not bool(re.search(r"\b(?:stage\s*iii|n2|n3|unresectable)\b", text))
+    sclc = bool(
+        re.search(r"\b(?:sclc|ls-sclc|es-sclc|limited-stage|extensive-stage)\b", text)
+        or ("small cell" in text and "non-small cell" not in text)
+    )
+    egfr_or_alk_positive = bool(
+        re.search(r"\b(?:egfr|alk)[\s\-]*(?:positive|pos|\+|exon|l858r|mutat|rearrang|fusion)\b", text)
+    ) and not bool(re.search(r"\b(?:egfr/alk\s*wild-type|egfr-negative|egfr-)\b", text))
+    pediatric_cns = bool(
+        re.search(r"\b(?:pediatric|paediatric|medulloblastoma|pnet|wilms|neuroblastoma|ped_cns)\b", text)
+    )
+    non_gbm_cns = bool(
+        re.search(r"\b(?:cns|brain|glioma|astrocytoma|oligodendroglioma|meningioma|spine|spinal|metastas)\b", text)
+    ) and not bool(re.search(r"\b(?:glioblastoma|gbm|grade\s*4|grade\s*iv)\b", text))
+    gyn_non_cervix = bool(
+        re.search(r"\b(?:endometri|uterine|uterus|vulva|vulvar|vagina|vaginal)\b", text)
+    ) and not bool(re.search(r"\b(?:cervix|cervical)\b", text))
+    non_mesothelioma = "mesothelioma" not in text
+    nsclc = bool(re.search(r"\b(?:nsclc|non-small\s*cell)\b", text)) and not sclc
     return {
         "her2_negative": her2_neg and not her2_pos,
         "er_negative": er_neg and not er_pos,
         "hpv_negative": hpv_neg and not hpv_pos,
         "metastatic_m1": metastatic_m1,
         "treatment_naive": treatment_naive,
+        "lung_early_or_stage1_2": lung_early_or_stage1_2,
+        "sclc": sclc,
+        "egfr_or_alk_positive": egfr_or_alk_positive,
+        "pediatric_cns": pediatric_cns,
+        "non_gbm_cns": non_gbm_cns,
+        "gyn_non_cervix": gyn_non_cervix,
+        "non_mesothelioma": non_mesothelioma,
+        "nsclc": nsclc,
     }
 
 
@@ -307,6 +338,35 @@ def _is_passage_biomarker_setting_compatible(
             return False
     if flags.get("treatment_naive"):
         if any(m in combined for m in _POST_NEOADJUVANT_RESIDUAL_ONLY_MARKERS):
+            return False
+    if flags.get("lung_early_or_stage1_2") or flags.get("sclc") or flags.get("egfr_or_alk_positive"):
+        if "pacific" in combined:
+            return False
+    if flags.get("pediatric_cns"):
+        if "stupp" in combined or "glioblastoma" in combined:
+            return False
+    if flags.get("non_gbm_cns"):
+        if any(k in combined for k in ("stupp", "eortc-26981", "eortc 26981", "glioblastoma")):
+            return False
+    if not flags.get("pediatric_cns"):
+        if any(k in combined for k in ("ped_cns", "ped_hodgkin", "ped_all", "wilms", "neuroblastoma", "pentec", "pediatric")):
+            return False
+    if flags.get("gyn_non_cervix"):
+        if any(k in combined for k in ("keynote-a18", "embrace", "cisplatin-weekly-cervix", "cervix", "cervical")):
+            return False
+    if flags.get("non_mesothelioma"):
+        if any(k in combined for k in ("meso_pleural", "mesothelioma")):
+            return False
+    if flags.get("nsclc"):
+        if any(k in combined for k in ("adriatic", "convert", "small-cell")) or re.search(r"\bsclc\b", combined):
+            return False
+        if "small cell" in combined and "non-small cell" not in combined:
+            return False
+    if flags.get("sclc"):
+        if any(k in combined for k in ("nsclc", "nccn-nscl", "pacific", "laura", "rtog-0617", "non-small cell")):
+            return False
+    if not flags.get("egfr_or_alk_positive"):
+        if "laura" in combined:
             return False
     return True
 
@@ -776,6 +836,94 @@ class EvidenceRetrievalEngine:
                 if pm.source_id.upper() not in existing_ids:
                     passages.append(pm)
                     existing_ids.add(pm.source_id.upper())
+
+        try:
+            from app.services.evidence.store import canonicalize_disease_site, search_evidence
+
+            grid_site = canonicalize_disease_site(raw_site or primary_site)
+            if grid_site == "pan_cancer" and primary_site:
+                grid_site = canonicalize_disease_site(primary_site)
+            grid_res = search_evidence(disease_site=grid_site, limit=50)
+            case_blob = " ".join(
+                str(x or "")
+                for x in (
+                    getattr(case, "scenario_title", None),
+                    getattr(case, "primary_site", None),
+                    getattr(case, "histology", None),
+                    getattr(case, "case_summary", None),
+                )
+            ).lower()
+            _SUBSITE_KEYWORDS = (
+                "esophag", "pancrea", "gastric", "stomach", "rectal", "rectum", "anal",
+                "hcc", "hepatocellular", "sclc", "egfr", "nsclc", "sbrt", "merkel",
+                "thymoma", "thymic", "sarcoma", "hodgkin", "melanoma", "uveal",
+                "medulloblastoma", "wilms", "cervix", "cervical", "endometri", "vulva",
+                "bladder", "glioblastoma", "meningioma", "spine", "brain metastases",
+                "oropharynx", "nasopharynx", "larynx", "oral", "salivary", "parotid",
+                "prostate", "pace-b", "flame", "pop-rt", "laura", "adriatic", "esopec",
+                "cross", "prospect", "topgear", "keynote-a18", "embrace", "nsABP",
+            )
+            matched_kws = [kw for kw in _SUBSITE_KEYWORDS if kw.lower() in case_blob]
+            generic_textbooks = {"TEXTBOOK-GUNDERSON-TEPPER-5TH", "TEXTBOOK-ESSENTIALS-2026"}
+
+            subsite_curated: list[tuple[int, RetrievedPassage]] = []
+            extra_grid: list[RetrievedPassage] = []
+            existing_ids = {p.source_id.upper() for p in passages}
+
+            for item in grid_res.get("items") or []:
+                eid = str(item.get("evidence_id") or "").strip()
+                if not eid or eid.upper() in existing_ids:
+                    continue
+                title_str = str(item.get("title") or eid)
+                snip_str = str(item.get("abstract_snippet") or item.get("clinical_recommendation") or title_str)
+                if not _is_passage_site_compatible(primary_site, f"{title_str} {snip_str}", source_id=eid):
+                    continue
+                if not _is_passage_biomarker_setting_compatible(bio_flags, f"{title_str} {snip_str}", source_id=eid):
+                    continue
+                item_blob = " ".join([
+                    eid,
+                    title_str,
+                    " ".join(str(x) for x in (item.get("subsites") or [])),
+                    " ".join(str(x) for x in (item.get("stage_setting") or [])),
+                    " ".join(str(x) for x in (item.get("biomarkers") or [])),
+                    snip_str,
+                ]).lower()
+                subsite_hits = sum(1 for kw in matched_kws if kw.lower() in item_blob)
+                rp = RetrievedPassage(
+                    source_id=eid,
+                    title=title_str,
+                    domain=domains[0] if domains else "oncology",
+                    snippet=snip_str[:400],
+                    relevance_score=round(0.95 + min(0.04, 0.01 * subsite_hits), 3) if subsite_hits > 0 else 0.85,
+                    evidence_type=str(item.get("source_type") or "pubmed"),
+                )
+                if item.get("is_curated_seed") and subsite_hits > 0:
+                    subsite_curated.append((subsite_hits, rp))
+                elif not item.get("is_curated_seed"):
+                    extra_grid.append(rp)
+
+            if subsite_curated:
+                subsite_curated.sort(key=lambda x: x[0], reverse=True)
+                non_generic = [p for p in passages if p.source_id.upper() not in generic_textbooks]
+                generic = [p for p in passages if p.source_id.upper() in generic_textbooks]
+                merged: list[RetrievedPassage] = []
+                seen_merged: set[str] = set()
+                for p in [*[x[1] for x in subsite_curated], *non_generic, *generic]:
+                    if p.source_id.upper() not in seen_merged:
+                        merged.append(p)
+                        seen_merged.add(p.source_id.upper())
+                passages = merged
+
+            if len(passages) < limit:
+                existing_ids = {p.source_id.upper() for p in passages}
+                for rp in extra_grid:
+                    if rp.source_id.upper() not in existing_ids:
+                        passages.append(rp)
+                        existing_ids.add(rp.source_id.upper())
+                    if len(passages) >= limit:
+                        break
+        except Exception:
+            pass
 
         return passages[:limit]
 

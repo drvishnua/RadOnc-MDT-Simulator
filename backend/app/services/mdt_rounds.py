@@ -321,6 +321,23 @@ def _run_post_round_quality_gates(
                 run_id, round_number, citation_report["unverified_count"],
             )
 
+    try:
+        from app.services.evidence.citation_gate import verify_citations_against_grid
+
+        all_narratives = " ".join(
+            str(v)
+            for row in round_rows
+            if row.get("status") == "completed"
+            for payload in [row.get("result")]
+            if isinstance(payload, dict)
+            for v in payload.values()
+            if isinstance(v, str)
+        )
+        if all_narratives.strip():
+            audit["citation_gate"] = verify_citations_against_grid(all_narratives)
+    except Exception:
+        pass
+
     # U05-U06: Per-agent reasoning depth (R1 checks AgentAssessment depth; R2 checks RoundContribution depth)
     if round_number in (1, 2):
         payload_field = "assessment" if round_number == 1 else "result"

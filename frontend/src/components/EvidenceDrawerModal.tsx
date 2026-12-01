@@ -1,15 +1,53 @@
+import { useEffect, useState } from "react";
 import { LANDMARK_TRIALS } from "../clinicalEvidence.js";
 import type { LandmarkTrial } from "../clinicalEvidence.js";
+import { verifyCitationsApi } from "../services/evidenceApi.js";
+import type { CitationVerifyResponse } from "../types.js";
 
 export function EvidenceDrawerModal({
   inspectingTrial,
   onSelectTrial,
-  onClose
+  onClose,
+  reportText = "",
+  precomputedGate = null,
+  onExploreEvidenceGrid,
 }: {
   inspectingTrial: LandmarkTrial | null;
   onSelectTrial: (trial: LandmarkTrial | null) => void;
   onClose: () => void;
+  reportText?: string;
+  precomputedGate?: CitationVerifyResponse | null;
+  onExploreEvidenceGrid?: () => void;
 }) {
+  const [gateResult, setGateResult] = useState<CitationVerifyResponse | null>(precomputedGate);
+  const [loadingGate, setLoadingGate] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (precomputedGate) {
+      setGateResult(precomputedGate);
+      return;
+    }
+    if (!reportText.trim()) {
+      setGateResult(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingGate(true);
+    verifyCitationsApi({ text: reportText })
+      .then((res) => {
+        if (!cancelled) setGateResult(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGateResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingGate(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [precomputedGate, reportText]);
+
   return (
     <div className="evidence-drawer-overlay" onClick={onClose}>
       <div className="evidence-drawer" onClick={(e) => e.stopPropagation()}>
@@ -18,16 +56,89 @@ export function EvidenceDrawerModal({
             <span>📚</span>
             <strong>Landmark Trials &amp; Evidence Library</strong>
           </div>
-          <button
-            type="button"
-            className="button"
-            style={{ padding: "4px 10px" }}
-            onClick={onClose}
-          >
-            ✕ Close
-          </button>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            {onExploreEvidenceGrid && (
+              <button
+                type="button"
+                className="button button-primary"
+                style={{ padding: "4px 10px", fontSize: "11px" }}
+                onClick={() => {
+                  onClose();
+                  onExploreEvidenceGrid();
+                }}
+              >
+                Explore in Evidence Grid →
+              </button>
+            )}
+            <button
+              type="button"
+              className="button"
+              style={{ padding: "4px 10px" }}
+              onClick={onClose}
+            >
+              ✕ Close
+            </button>
+          </div>
         </div>
         <div className="evidence-drawer-body">
+          {(loadingGate || gateResult) && (
+            <div
+              className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-3"
+              style={{ marginBottom: "14px" }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <strong style={{ fontSize: "12px", color: "#e2e8f0" }}>
+                  Anti-Hallucination Citation Gate
+                </strong>
+                {loadingGate ? (
+                  <span style={{ fontSize: "11px", color: "#94a3b8" }}>Verifying citations...</span>
+                ) : gateResult ? (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      gateResult.hallucination_flags.length === 0
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-amber-500/20 text-amber-300"
+                    }`}
+                  >
+                    Verified {gateResult.verified_citations.length}/{gateResult.total_detected} (
+                    {Math.round(gateResult.verification_rate * 100)}%)
+                  </span>
+                ) : null}
+              </div>
+
+              {gateResult && gateResult.verified_citations.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                  {gateResult.verified_citations.map((tok, idx) => (
+                    <span
+                      key={`${tok.token_type}-${tok.value}-${idx}`}
+                      className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+                    >
+                      ✓ {tok.token_type}: {tok.value}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {gateResult && gateResult.unverified_citations.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                  {gateResult.unverified_citations.map((tok, idx) => (
+                    <span
+                      key={`${tok.token_type}-${tok.value}-${idx}`}
+                      className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+                    >
+                      ⚠ Unverified {tok.token_type}: {tok.value}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {gateResult && gateResult.hallucination_flags.length > 0 && (
+                <div style={{ marginTop: "6px", fontSize: "11px", color: "#fca5a5" }}>
+                  Flagged: {gateResult.hallucination_flags.join(", ")}
+                </div>
+              )}
+            </div>
+          )}
           {inspectingTrial ? (
             <div>
               <button

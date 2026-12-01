@@ -32,6 +32,8 @@ class AppSettings(BaseModel):
     data_dir: str | None = Field(default=None)
     legacy_db_path: str | None = Field(default=None)
     library_path: str | None = Field(default=None)
+    evidence_auto_sync: bool = Field(default=True)
+    evidence_sync_interval_hours: int = Field(default=24, ge=1, le=720)
 
     @field_validator("ollama_base_url")
     @classmethod
@@ -81,6 +83,8 @@ class AppSettings(BaseModel):
             data_dir=os.getenv("RADONC_DATA_DIR") or None,
             legacy_db_path=os.getenv("RADONC_LEGACY_DB_PATH") or None,
             library_path=os.getenv("RADONC_LIBRARY_PATH") or None,
+            evidence_auto_sync=os.getenv("RADONC_EVIDENCE_AUTO_SYNC", "true").strip().lower() not in ("0", "false", "no"),
+            evidence_sync_interval_hours=max(1, int(os.getenv("RADONC_EVIDENCE_SYNC_INTERVAL_HOURS", "24").strip())),
         )
 
 
@@ -99,3 +103,5 @@ CIRCUIT_BREAKER_THRESHOLD = settings.circuit_breaker_threshold
 RADONC_DATA_DIR = settings.data_dir
 RADONC_LEGACY_DB_PATH = settings.legacy_db_path
 RADONC_LIBRARY_PATH = settings.library_path
+RADONC_EVIDENCE_AUTO_SYNC = settings.evidence_auto_sync
+RADONC_EVIDENCE_SYNC_INTERVAL_HOURS = settings.evidence_sync_interval_hours

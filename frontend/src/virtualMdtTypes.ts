@@ -1,5 +1,5 @@
 export type { PreMDTStagingAssessment, StagingUserResolution } from "./types.js";
-export type VmdtPageId = 'hall' | 'intake' | 'audit' | 'simulation' | 'decision' | 'past-cases' | 'agents' | 'settings';
+export type VmdtPageId = 'hall' | 'intake' | 'audit' | 'simulation' | 'decision' | 'past-cases' | 'evidence' | 'agents' | 'settings';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 export type CameraPanMode = 'auto' | 'mouse' | 'slider';

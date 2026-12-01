@@ -514,3 +514,104 @@ export type FinalMDTReport = {
   evidence_retrieval_connected: false;
   not_a_treatment_instruction: true;
 };
+
+export interface EvidenceItemOut {
+  evidence_id: string;
+  source_type: string;
+  title: string;
+  short_name?: string | null;
+  journal_or_org?: string | null;
+  publication_year?: number | null;
+  publication_date?: string | null;
+  pmid?: string | null;
+  doi?: string | null;
+  nct_id?: string | null;
+  url?: string | null;
+  disease_site: string;
+  subsites: string[];
+  stage_setting: string[];
+  biomarkers: string[];
+  modalities: string[];
+  rt_regimen?: string | null;
+  systemic_regimen?: string | null;
+  trial_arms: Array<Record<string, unknown> | string>;
+  primary_endpoint?: string | null;
+  key_results?: string | null;
+  key_toxicity?: string | null;
+  level_of_evidence?: string | null;
+  guideline_tier?: string | null;
+  clinical_recommendation?: string | null;
+  abstract_snippet?: string | null;
+  fetched_at: string;
+  is_curated_seed: boolean;
+}
+
+export interface EvidenceSearchResponse {
+  items: EvidenceItemOut[];
+  total: number;
+  facets: Record<string, Record<string, number>>;
+}
+
+export interface EvidenceSearchParams {
+  query?: string;
+  disease_site?: string;
+  source_type?: string;
+  biomarker?: string;
+  modality?: string;
+  year_min?: number;
+  year_max?: number;
+  curated_only?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface EvidenceSyncRequest {
+  disease_site?: string | null;
+  query?: string | null;
+  providers?: string[] | null;
+  max_per_provider?: number;
+}
+
+export interface EvidenceProviderResult {
+  provider: string;
+  status: string;
+  fetched: number;
+  upserted: number;
+  error?: string | null;
+}
+
+export interface EvidenceSyncResponse {
+  status: string;
+  items_fetched: number;
+  items_upserted: number;
+  provider_results: EvidenceProviderResult[];
+  synced_at: string;
+}
+
+export interface EvidenceStatsResponse {
+  total_items: number;
+  curated_seed_count: number;
+  live_synced_count: number;
+  by_disease_site: Record<string, number>;
+  by_source_type: Record<string, number>;
+  last_sync_at?: string | null;
+}
+
+export interface CitationTokenItem {
+  token_type: string;
+  value: string;
+  resolved_via?: string;
+}
+
+export interface CitationVerifyRequest {
+  text: string;
+  allowed_ids?: string[] | null;
+}
+
+export interface CitationVerifyResponse {
+  verified_citations: CitationTokenItem[];
+  unverified_citations: CitationTokenItem[];
+  hallucination_flags: string[];
+  verification_rate: number;
+  total_detected: number;
+}

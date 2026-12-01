@@ -347,3 +347,77 @@ class IntakeReplyRequest(StrictModel):
     reply_text: str = Field(min_length=1, max_length=4000)
     active_domain: str | None = Field(default=None, max_length=80)
     active_field_id: str | None = Field(default=None, max_length=80)
+
+
+class EvidenceItemOut(StrictModel):
+    evidence_id: str
+    source_type: str
+    title: str
+    short_name: str | None = None
+    journal_or_org: str | None = None
+    publication_year: int | None = None
+    publication_date: str | None = None
+    pmid: str | None = None
+    doi: str | None = None
+    nct_id: str | None = None
+    url: str | None = None
+    disease_site: str
+    subsites: list[str] = Field(default_factory=list)
+    stage_setting: list[str] = Field(default_factory=list)
+    biomarkers: list[str] = Field(default_factory=list)
+    modalities: list[str] = Field(default_factory=list)
+    rt_regimen: str | None = None
+    systemic_regimen: str | None = None
+    trial_arms: list[dict[str, object] | str] = Field(default_factory=list)
+    primary_endpoint: str | None = None
+    key_results: str | None = None
+    key_toxicity: str | None = None
+    level_of_evidence: str | None = None
+    guideline_tier: str | None = None
+    clinical_recommendation: str | None = None
+    abstract_snippet: str | None = None
+    fetched_at: str
+    is_curated_seed: bool = False
+
+
+class EvidenceSearchResponse(StrictModel):
+    items: list[EvidenceItemOut] = Field(default_factory=list)
+    total: int = 0
+    facets: dict[str, dict[str, int]] = Field(default_factory=dict)
+
+
+class EvidenceSyncRequest(StrictModel):
+    disease_site: str | None = Field(default=None, max_length=80)
+    query: str | None = Field(default=None, max_length=300)
+    providers: list[str] | None = None
+    max_per_provider: int = Field(default=10, ge=1, le=50)
+
+
+class EvidenceSyncResponse(StrictModel):
+    status: str
+    items_fetched: int
+    items_upserted: int
+    provider_results: list[dict[str, object]] = Field(default_factory=list)
+    synced_at: str
+
+
+class EvidenceStatsResponse(StrictModel):
+    total_items: int
+    curated_seed_count: int
+    live_synced_count: int
+    by_disease_site: dict[str, int] = Field(default_factory=dict)
+    by_source_type: dict[str, int] = Field(default_factory=dict)
+    last_sync_at: str | None = None
+
+
+class CitationVerifyRequest(StrictModel):
+    text: str = Field(min_length=1, max_length=50000)
+    allowed_ids: list[str] | None = None
+
+
+class CitationVerifyResponse(StrictModel):
+    verified_citations: list[dict[str, str]] = Field(default_factory=list)
+    unverified_citations: list[dict[str, str]] = Field(default_factory=list)
+    hallucination_flags: list[str] = Field(default_factory=list)
+    verification_rate: float = 1.0
+    total_detected: int = 0
