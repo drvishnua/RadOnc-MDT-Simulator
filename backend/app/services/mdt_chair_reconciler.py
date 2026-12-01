@@ -9,8 +9,18 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.agents.catalog import PARTICIPATING_AGENT_PROFILES
-from app.round_schemas import ChairSummaryCards, FinalMDTReport, FinalReportDraft, ResolvedRedFlag
+from app.round_schemas import (
+    ChairSummaryCards,
+    CitationAuditScorecard,
+    FinalMDTReport,
+    FinalReportDraft,
+    ResolvedRedFlag,
+    RtPrescriptionOarRow,
+    StructuredDissentItem,
+)
 from app.schemas import SyntheticCase
+from app.services.evidence.citation_gate import verify_citations_against_grid
+from app.services.organ_constraints import get_constraints_for_site
 from app.services.case_integrity import (
     build_case_prompt_context,
     build_case_report_title,
@@ -30,6 +40,143 @@ from app.services.mdt_llm_client import (
     _unique_modal_position,
     _unique_strings,
 )
+
+
+_ROLE_ID_RE = re.compile(r"\b([A-Z]{2}-[0-9]{2})\b")
+
+
+def _build_citation_audit_scorecard(
+    draft: FinalReportDraft,
+    r1_records: list[tuple[dict, dict]],
+    r2_records: list[tuple[dict, dict]],
+    r3_records: list[tuple[dict, dict]],
+) -> CitationAuditScorecard:
+    """Deterministically verify all citations across Chair draft and R1-R3 records."""
+    chunks: list[str] = [
+        str(draft.chair_conclusion or ""),
+        str(draft.overall_educational_synthesis or ""),
+        str(draft.primary_recommendation or ""),
+        str(draft.clinical_rationale or ""),
+        str(draft.clinical_rationale_synthesis or ""),
+    ]
+    for _, rec in (*r1_records, *r2_records, *r3_records):
+        for field in (
+            "spoken_statement",
+            "provisional_conclusion",
+            "preferred_educational_option",
+            "response_to_other_perspectives",
+        ):
+            val = rec.get(field)
+            if isinstance(val, str) and val.strip():
+                chunks.append(val)
+        for cit in rec.get("citations") or []:
+            c_str = str(cit or "").strip()
+            if not c_str:
+                continue
+            low = c_str.lower()
+            if (
+                low.startswith("[source_id:")
+                or "pmid:" in low
+                or low.startswith("nct")
+                or "doi:" in low
+            ):
+                chunks.append(c_str)
+            else:
+                chunks.append(f"[source_id: {c_str}]")
+
+    res = verify_citations_against_grid("\n".join(chunks))
+    total = int(res.get("total_detected") or 0)
+    verified_list = list(res.get("verified_citations") or [])
+    unverified_list = list(res.get("unverified_citations") or [])
+    verified_count = len(verified_list)
+    unverified_count = len(unverified_list)
+    rate = float(res.get("verification_rate") if total > 0 else 1.0)
+    verified_ids = _unique_strings([str(item.get("value") or "") for item in verified_list], limit=100)
+    flagged_ids = _unique_strings([str(item.get("value") or "") for item in unverified_list], limit=100)
+
+    if total == 0:
+        status = "none"
+    elif unverified_count == 0:
+        status = "verified"
+    elif verified_count > 0:
+        status = "partial"
+    else:
+        status = "flagged"
+
+    return CitationAuditScorecard(
+        total_citations_detected=total,
+        verified_count=verified_count,
+        unverified_count=unverified_count,
+        verification_rate=rate,
+        verified_ids=verified_ids,
+        flagged_ids=flagged_ids,
+        audit_status=status,
+    )
+
+
+def _backfill_rt_prescription_and_oar_table(
+    draft: FinalReportDraft,
+    primary_site: str,
+) -> list[RtPrescriptionOarRow]:
+    """Ensure site-appropriate OAR constraints are present without fabricating target doses."""
+    rows = list(draft.rt_prescription_and_oar_table or [])
+    has_oar = any(row.entry_type == "oar" for row in rows)
+    if not has_oar and (primary_site or "").strip():
+        constraints = get_constraints_for_site(primary_site)[:5]
+        for c in constraints:
+            limit_str = f"{c.operator} {c.limit_value:g} {c.unit}"
+            rows.append(
+                RtPrescriptionOarRow(
+                    target_or_oar=c.organ,
+                    entry_type="oar",
+                    dose_or_constraint=limit_str,
+                    fractionation_or_metric=f"{c.metric} ({c.volume_spec})",
+                    technique_or_guideline=c.source_id,
+                    clinical_note=c.endpoint,
+                )
+            )
+    return rows[:25]
+
+
+def _backfill_structured_dissent_report(
+    draft: FinalReportDraft,
+    minority_views: list[str],
+    reconciled_flags: list[ResolvedRedFlag],
+) -> list[StructuredDissentItem]:
+    """Preserve structured dissent items when omitted by the LLM draft."""
+    if draft.structured_dissent_report:
+        return list(draft.structured_dissent_report)[:20]
+
+    items: list[StructuredDissentItem] = []
+    seen_texts: set[str] = set()
+    for view in minority_views:
+        cleaned = " ".join(str(view or "").split())
+        if not cleaned or cleaned.casefold() in seen_texts:
+            continue
+        seen_texts.add(cleaned.casefold())
+        roles = list(dict.fromkeys(_ROLE_ID_RE.findall(cleaned)))[:12]
+        items.append(
+            StructuredDissentItem(
+                dissenting_roles=roles,
+                core_clinical_disagreement=cleaned[:600],
+                evidence_or_safety_basis="Recorded Round 2–3 minority/dissent perspective.",
+                resolution_or_clinical_trigger="Review pending diagnostics/constraints before final sign-off.",
+            )
+        )
+    for rf in reconciled_flags:
+        issue = " ".join(str(rf.issue or "").split())
+        if not issue or issue.casefold() in seen_texts:
+            continue
+        seen_texts.add(issue.casefold())
+        items.append(
+            StructuredDissentItem(
+                dissenting_roles=[rf.agent_id],
+                core_clinical_disagreement=issue[:600],
+                evidence_or_safety_basis="Raised via Round 1–3 safety/evidence red flag.",
+                resolution_or_clinical_trigger=str(rf.resolution or "")[:500],
+            )
+        )
+    return items[:20]
 
 
 def reconcile_chair_report_draft(
@@ -536,6 +683,12 @@ def reconcile_chair_report_draft(
     dissent_alt = [_br_to_nl(v) for v in dissent_alt]
     follow_up_steps = [_br_to_nl(v) for v in follow_up_steps]
 
+    rt_table = _backfill_rt_prescription_and_oar_table(draft, case.primary_site)
+    structured_dissent = _backfill_structured_dissent_report(
+        draft, minority_views, reconciled_flags[:40]
+    )
+    citation_scorecard = _build_citation_audit_scorecard(draft, r1, r2, r3)
+
     return FinalMDTReport(
         run_id=run_id,
         report_title=build_case_report_title(case),
@@ -564,6 +717,9 @@ def reconcile_chair_report_draft(
         follow_up_plan=follow_up_steps,
         follow_up_plan_next_steps=follow_up_steps,
         summary_cards=summary_cards,
+        rt_prescription_and_oar_table=rt_table,
+        structured_dissent_report=structured_dissent,
+        citation_audit_scorecard=citation_scorecard,
         evidence_retrieval_connected=has_connected_evidence,
         case_data_integrity_flags=(
             _unique_strings(
@@ -736,6 +892,8 @@ async def generate_chair_report(
         "Populate `consensus_status` ('consensus' | 'qualified_consensus' | 'no_consensus') aligned with the actual Round 3 distribution (never hardcode 100% if positions are conditional), "
         "`primary_recommendation`, `clinical_rationale`, `specialty_weighting` ([{team, weight_percent, driver}] summing to 100 across all 6 teams), "
         "`dissenting_views`, `resolved_red_flags` (deduplicated, concise, issue-specific resolutions—never echo placeholder text), `follow_up_plan` (only truly pending tests/clearances, never already-provided facts), "
+        "`rt_prescription_and_oar_table` (1-2 primary/nodal target rows with entry_type='target' and dose/fx plus key site-specific OAR constraint rows with entry_type='oar' citing QUANTEC/HyTEC/PENTEC), "
+        "`structured_dissent_report` (genuine minority clinical/safety/resource dissents with exact dissenting_roles IDs, core_clinical_disagreement, evidence_or_safety_basis, and resolution_or_clinical_trigger), "
         "`summary_cards` (3 DISTINCT 1-2 sentence summaries: `radiation_plan` strictly RO, `systemic_therapy` strictly MO, `surgical_plan` strictly SO, plus `consensus_percent`), plus `chair_conclusion`, `overall_educational_synthesis`, and `chair_reflection`.\n\n"
         + f"{resource_block}\n\n"
         + "SUPPLIED CASE:\n"

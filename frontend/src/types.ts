@@ -468,6 +468,32 @@ export type RoundQualityAudit = {
   };
 };
 
+export type RtPrescriptionOarRow = {
+  target_or_oar: string;
+  entry_type: "target" | "oar";
+  dose_or_constraint: string;
+  fractionation_or_metric?: string;
+  technique_or_guideline?: string;
+  clinical_note?: string;
+};
+
+export type StructuredDissentItem = {
+  dissenting_roles: string[];
+  core_clinical_disagreement: string;
+  evidence_or_safety_basis?: string;
+  resolution_or_clinical_trigger?: string;
+};
+
+export type CitationAuditScorecard = {
+  total_citations_detected: number;
+  verified_count: number;
+  unverified_count: number;
+  verification_rate: number;
+  verified_ids: string[];
+  flagged_ids: string[];
+  audit_status: "verified" | "partial" | "flagged" | "none";
+};
+
 export type FinalMDTReport = {
   run_id: string;
   round_number: 4;
@@ -497,6 +523,9 @@ export type FinalMDTReport = {
     surgical_plan: string;
     consensus_percent: number;
   } | null;
+  rt_prescription_and_oar_table?: RtPrescriptionOarRow[];
+  structured_dissent_report?: StructuredDissentItem[];
+  citation_audit_scorecard?: CitationAuditScorecard | null;
   consensus_points: string[];
   recorded_agreements?: string[];
   source_opinion_review_coverage?: string[];

@@ -1,3 +1,8 @@
+import type {
+  CitationAuditScorecard,
+  RtPrescriptionOarRow,
+  StructuredDissentItem,
+} from "./types.js";
 export type { PreMDTStagingAssessment, StagingUserResolution } from "./types.js";
 export type VmdtPageId = 'hall' | 'intake' | 'audit' | 'simulation' | 'decision' | 'past-cases' | 'evidence' | 'agents' | 'settings';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -90,6 +95,9 @@ export interface ArchivedCase {
   evidenceSummary: string;
   specialtyWeighting: Array<{ team: string; weight: number; color: string; rationale?: string }>;
   resolvedRedFlags?: Array<{ agent_id: string; issue: string; resolution: string }>;
+  rtPrescriptionAndOarTable?: RtPrescriptionOarRow[];
+  structuredDissentReport?: StructuredDissentItem[];
+  citationAuditScorecard?: CitationAuditScorecard | null;
   participatingAgents: Array<{ id: string; name: string; specialty: string; position: string; conclusion: string; status: AgentSeatStatus; roundOutputs?: Record<number, string> }>;
   caseSnapshot: Record<string, unknown>;
   runId?: string | null;

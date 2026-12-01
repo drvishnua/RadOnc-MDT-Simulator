@@ -453,6 +453,9 @@ export function App() {
               ? backendReport.dissenting_alternative_views
               : backendReport?.minority_and_dissenting_views ?? [],
         resolvedRedFlags: backendReport?.resolved_red_flags ?? [],
+        rtPrescriptionAndOarTable: backendReport?.rt_prescription_and_oar_table ?? [],
+        structuredDissentReport: backendReport?.structured_dissent_report ?? [],
+        citationAuditScorecard: backendReport?.citation_audit_scorecard ?? null,
         radiationPlan:
           backendReport?.summary_cards?.radiation_plan ||
           conclusionsMap["RO-01"] ||

@@ -242,8 +242,9 @@ async def generate_debate_contribution(
         prompt = (
             persona_reinforcement
             + "ROUND 2 — STRUCTURED MDT DEBATE. Engage directly with peers by exact role name without repeating transcripts. "
+            "Explicitly engage peer clinical trade-offs (RT dose/fractionation vs. OAR toxicity, systemic sequencing/biomarker eligibility, surgical resectability/margins, and institute resource constraints). "
             "ABSENT-IS-NOT-UNMET: missing or undocumented prerequisites are 'unknown' or 'not supplied', never 'unmet' or 'not met'. "
-            "Do not invent facts, stage, or [source_id: ...] tags not present in RETRIEVED EVIDENCE PASSAGES. "
+            "Ground all clinical claims and rebuttals strictly in retrieved [source_id: ...] passages; do not invent facts, stage, or unverified [source_id: ...] tags. "
             "Preserve conditionality; never convert conditional positions into unconditional support.\n"
             + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
                 profile,
@@ -851,7 +852,7 @@ async def generate_adversarial_contribution(
             persona_reinforcement
             + "ROUND 3 — ADVERSARIAL REVIEW. Educational simulation only; do not invent facts or citations. "
             "ABSENT-IS-NOT-UNMET: missing or undocumented prerequisites are 'unknown' or 'not supplied', never 'unmet' or 'not met'. "
-            "Challenge any unsupported assumptions, OAR/toxicity hazards, feasibility barriers, or equity gaps in peer Round 2 positions.\n"
+            "Challenge any unsupported assumptions, RT dose/fractionation vs. OAR toxicity hazards, systemic sequencing gaps, surgical morbidity/resectability risks, or resource/equity barriers in peer Round 2 positions, grounding rebuttals strictly in retrieved [source_id: ...] passages.\n"
             + __import__("app.agents.catalog", fromlist=["compose_agent_system_prompt"]).compose_agent_system_prompt(
                 profile,
                 available_resources=list(case.resource_context or []),

@@ -57,6 +57,20 @@ export function ChairReportTab({
             <span className={`consensus-badge-large ${finalReport.consensus_status}`}>
               {finalReport.consensus_status.replaceAll("_", " ")}
             </span>
+            {finalReport.citation_audit_scorecard && (
+              <div style={{ marginTop: "12px", padding: "10px 12px", borderRadius: "8px", background: "rgba(15, 23, 42, 0.55)", border: "1px solid rgba(148, 163, 184, 0.25)" }}>
+                <strong style={{ fontSize: "12px", color: "#e2e8f0" }}>
+                  Citation Audit Scorecard ({finalReport.citation_audit_scorecard.audit_status.toUpperCase()}):{" "}
+                  {finalReport.citation_audit_scorecard.verified_count}/{finalReport.citation_audit_scorecard.total_citations_detected} (
+                  {Math.round(finalReport.citation_audit_scorecard.verification_rate * 100)}%)
+                </strong>
+                {finalReport.citation_audit_scorecard.flagged_ids.length > 0 && (
+                  <p style={{ marginTop: "4px", fontSize: "12px", color: "#fb7185" }}>
+                    Flagged IDs: {finalReport.citation_audit_scorecard.flagged_ids.join(", ")}
+                  </p>
+                )}
+              </div>
+            )}
             <div style={{ marginTop: "16px" }}>
               <strong style={{ display: "block", fontSize: "14px", color: "#f8fafc", marginBottom: "6px" }}>Primary Chair Conclusion:</strong>
               <p style={{ fontSize: "15px", lineHeight: "1.6", color: "#e2e8f0" }}>{finalReport.chair_conclusion}</p>
@@ -66,6 +80,39 @@ export function ChairReportTab({
               <p style={{ lineHeight: "1.6", color: "#cbd5e1" }}>{finalReport.overall_educational_synthesis}</p>
             </div>
           </div>
+
+          {finalReport.rt_prescription_and_oar_table && finalReport.rt_prescription_and_oar_table.length > 0 && (
+            <div className="dosimetry-card" style={{ marginTop: "16px" }}>
+              <div className="dosimetry-title">
+                <span>🎯</span>
+                <strong>RT Prescription &amp; OAR Constraint Table</strong>
+              </div>
+              <table className="dosimetry-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Target / OAR</th>
+                    <th>Dose / Limit</th>
+                    <th>Fractionation / Metric</th>
+                    <th>Technique / Guideline</th>
+                    <th>Clinical Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {finalReport.rt_prescription_and_oar_table.map((row, idx) => (
+                    <tr key={`${row.target_or_oar}-${idx}`}>
+                      <td><span className="step-badge ready">{row.entry_type.toUpperCase()}</span></td>
+                      <td><strong>{row.target_or_oar}</strong></td>
+                      <td className="dosimetry-limit">{row.dose_or_constraint}</td>
+                      <td className="dosimetry-metric">{row.fractionation_or_metric || "—"}</td>
+                      <td>{row.technique_or_guideline || "—"}</td>
+                      <td>{row.clinical_note || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="dosimetry-card">
             <div className="dosimetry-title">
@@ -110,6 +157,20 @@ export function ChairReportTab({
             <div className="report-section" style={{ marginTop: "16px" }}>
               <strong style={{ color: "#fb7185" }}>⚠ Unresolved Disagreements</strong>
               <ul>{finalReport.unresolved_disagreements.map((value, index) => <li key={index}>{value}</li>)}</ul>
+            </div>
+          )}
+          {finalReport.structured_dissent_report && finalReport.structured_dissent_report.length > 0 && (
+            <div className="report-section" style={{ marginTop: "16px" }}>
+              <strong style={{ color: "#facc15" }}>Structured Dissent &amp; Minority Report</strong>
+              <ul>
+                {finalReport.structured_dissent_report.map((item, idx) => (
+                  <li key={idx}>
+                    {item.dissenting_roles.length > 0 ? <strong>[{item.dissenting_roles.join(", ")}] </strong> : null}
+                    {item.core_clinical_disagreement}
+                    {item.resolution_or_clinical_trigger ? ` (Trigger: ${item.resolution_or_clinical_trigger})` : ""}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {finalReport.minority_and_dissenting_views.length > 0 && (
