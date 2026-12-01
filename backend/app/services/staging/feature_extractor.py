@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas import SyntheticCase
+from app.services.staging.clinical_normalizer import normalize_clinical_text
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +75,11 @@ class StagingFeaturePayload(BaseModel):
 
 
 def collect_case_text(case: SyntheticCase) -> tuple[str, str, str, str, str]:
-    """Return (site, summary, imaging, pathology, combined_text) lowercased."""
+    """Return (site, summary, imaging, pathology, combined_text) lowercased after non-destructive normalization."""
     site = (case.primary_site or "").strip().lower()
-    summary = (case.case_summary or "").strip().lower()
-    imaging = (case.imaging_summary or "").strip().lower()
-    pathology = (case.pathology_summary or "").strip().lower()
+    summary = normalize_clinical_text(case.case_summary or "", site_hint=case.primary_site).normalized_text.strip().lower()
+    imaging = normalize_clinical_text(case.imaging_summary or "", site_hint=case.primary_site).normalized_text.strip().lower()
+    pathology = normalize_clinical_text(case.pathology_summary or "", site_hint=case.primary_site).normalized_text.strip().lower()
     inv_parts = [str(item) for item in (case.relevant_investigations or []) if item]
     for rec in getattr(case, "investigation_records", None) or []:
         if isinstance(rec, dict):
@@ -94,7 +95,7 @@ def collect_case_text(case: SyntheticCase) -> tuple[str, str, str, str, str]:
         joined = " ".join(str(p) for p in parts if p)
         if joined:
             inv_parts.append(joined)
-    investigations = " ".join(inv_parts).lower()
+    investigations = normalize_clinical_text(" ".join(inv_parts), site_hint=case.primary_site).normalized_text.lower()
     combined = f"{summary} {imaging} {pathology} {investigations}".strip()
     return site, summary, imaging, pathology, combined
 
@@ -179,6 +180,10 @@ def _extract_nodal_details(text: str, primary_laterality: str) -> dict[str, Any]
     )
     # Global nodal negations (true N0)
     global_neg_patterns = (
+        r"\b(?:c|p|yc|yp|r)?N0\b",
+        r"\b0/\d{1,3}\s*(?:positive\s+)?(?:ln|lymph\s*nodes?)\b",
+        r"\b(?:slnb|sentinel\s+lymph\s+node(?:\s+biopsy)?)\s+negative\b",
+        r"\bno\s+(?:axillary|mediastinal|cervical|pelvic|inguinal|regional)\s+(?:ln|lymph\s*nodes?)\b",
         r"\bno\s+(?:regional\s+or\s+distant\s+)?lymphadenopathy\b",
         r"\bno\s+(?:pelvic|axillary|cervical|mediastinal|regional)\s+(?:or\s+distant\s+)?(?:lymphadenopathy|nodal\s+(?:disease|metastas))\b",
         r"\b(?:no|without)\s+(?:regional\s+)?(?:nodal|lymphadenopathy)\s+(?:or|and)\s+(?:distant\s+)?metastas(?:is|es)\b",
@@ -218,7 +223,7 @@ def _extract_nodal_details(text: str, primary_laterality: str) -> dict[str, Any]
 
     count: int | None = None
     m_count = re.search(
-        r"\b(\d+)\s+(?:(?:suspicious|positive|involved|enlarged|ipsilateral|mesorectal|axillary|regional|pelvic|pathologic|level\s+[ivx1-6]+)\s+){0,3}(?:lymph\s+)?nodes?\b",
+        r"\b(\d+)\s+(?:(?:suspicious|positive|involved|enlarged|ipsilateral|mesorectal|axillary|regional|pelvic|inguinal|supraclavicular|cervical|mediastinal|retroperitoneal|para-aortic|pathologic|level\s+[ivx1-6]+)\s+){0,3}(?:lymph\s+)?nodes?\b",
         text,
         re.IGNORECASE,
     )
@@ -287,7 +292,7 @@ def _extract_metastasis_details(text: str) -> tuple[bool | None, list[str]]:
     pos_pats = (
         r"\bdistant\s+metastas(?:is|es)\b",
         r"\bmetastatic\s+(?:disease|lesions?|deposits?)\b",
-        r"\b(?:bone|brain|liver|hepatic|lung|pulmonary|adrenal|peritoneal)\s+metastas(?:is|es)\b",
+        r"\b(?:bone|brain|liver|hepatic|lung|pulmonary|skin|adrenal|peritoneal)(?:\s+(?:and|or)\s+(?:bone|brain|liver|hepatic|lung|pulmonary|skin|adrenal|peritoneal))?\s+metastas(?:is|es)\b",
         r"\boligometastatic\b",
         r"\bm1[a-c]?\b",
     )
@@ -319,7 +324,16 @@ def _extract_prior_treatment_context(case: SyntheticCase, combined: str) -> Lite
         return "recurrent"
     if any(k in blob for k in ("neoadjuvant", "post-neoadjuvant", "after neoadjuvant", "yp")):
         return "post_neoadjuvant"
-    if any(k in blob for k in ("resected", "post-op", "postoperative", "status post", "s/p ", "lumpectomy", "mastectomy", "colectomy", "prostatectomy", "hysterectomy", "resection completed")) and "biopsy only" not in blob:
+    if any(
+        k in blob
+        for k in (
+            "resected", "post-op", "postoperative", "status post", "s/p ",
+            "lumpectomy", "mastectomy", "colectomy", "prostatectomy", "hysterectomy",
+            "resection completed", "wide local excision", "total abdominal hysterectomy",
+            "low anterior resection", "abdominoperineal resection", "modified radical mastectomy",
+            "breast-conserving surgery", "histopathological examination",
+        )
+    ) and "biopsy only" not in blob:
         return "post_surgery"
     if any(k in blob for k in ("treatment-naive", "treatment naive", "biopsy only", "no prior treatment", "untreated")):
         return "treatment_naive"
@@ -427,7 +441,7 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         pole_mut = "wildtype"
 
     mmr: Literal["dmmr_msi_h", "pmmr_mss", "not_reported"] = "not_reported"
-    if any(k in blob for k in ("dmmr", "msi-h", "msi high", "mmr-deficient", "mmr deficient")):
+    if any(k in blob for k in ("dmmr", "mmrd", "msi-h", "msi high", "mmr-deficient", "mmr deficient")):
         mmr = "dmmr_msi_h"
     elif any(k in blob for k in ("pmmr", "mss", "mmr-proficient", "mmr proficient", "microsatellite stable")):
         mmr = "pmmr_mss"
@@ -467,7 +481,11 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         ldh = "normal"
 
     b2m: Literal["high", "intermediate", "low", "not_reported"] = "not_reported"
-    if re.search(r"\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s*(?:>=|>|high|elevated)\s*(?:5\.5)?\b", blob) and (">= 5.5" in blob or ">5.5" in blob or "high" in blob or "elevated" in blob):
+    m_b2m_num = re.search(r"\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s*(?:is|=|:|of)?\s*(\d{1,2}(?:\.\d{1,2})?)\b", blob)
+    if m_b2m_num:
+        b2m_val = float(m_b2m_num.group(1))
+        b2m = "high" if b2m_val >= 5.5 else ("intermediate" if b2m_val >= 3.5 else "low")
+    elif re.search(r"\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s*(?:>=|>|high|elevated)\s*(?:5\.5)?\b", blob) and (">= 5.5" in blob or ">5.5" in blob or "high" in blob or "elevated" in blob):
         b2m = "high"
     elif re.search(r"\bintermediate\s+(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\b|\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s*(?:intermediate|3\.5[\s\-]+5\.5)\b", blob):
         b2m = "intermediate"
@@ -475,7 +493,10 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         b2m = "low"
 
     alb: Literal["low", "normal", "not_reported"] = "not_reported"
-    if re.search(r"\b(?:low\s+albumin|hypoalbuminemia|albumin\s*<\s*3\.5)\b", blob):
+    m_alb_num = re.search(r"\balbumin\s*(?:is|=|:|of)?\s*(\d{1,2}(?:\.\d{1,2})?)\b", blob)
+    if m_alb_num:
+        alb = "normal" if float(m_alb_num.group(1)) >= 3.5 else "low"
+    elif re.search(r"\b(?:low\s+albumin|hypoalbuminemia|albumin\s*<\s*3\.5)\b", blob):
         alb = "low"
     elif re.search(r"\bnormal\s+albumin\b|\balbumin\s*(?:>=|>)\s*3\.5\b", blob):
         alb = "normal"
@@ -556,6 +577,11 @@ def extract_features_deterministic(case: SyntheticCase) -> StagingFeaturePayload
         "brain_mri": "brain mri" in combined or "mri brain" in combined,
         "pelvic_mri": "pelvic mri" in combined or "mri pelvis" in combined or "multiparametric pelvic mri" in combined or "rectal mri" in combined,
         "ct_chest": "ct chest" in combined or "chest ct" in combined,
+        "cect": "contrast-enhanced ct" in combined or "cect" in combined,
+        "ultrasound": "ultrasound" in combined,
+        "mri_spine": "spine mri" in combined or "mri spine" in combined or "whole spine" in combined,
+        "csf_cytology": "csf" in combined,
+        "mibg": "mibg" in combined,
         "ebus_or_biopsy": any(k in combined for k in ("biopsy", "ebus-tbna", "trus", "fna")),
     }
 
@@ -639,15 +665,18 @@ def extract_features_hybrid(
         return det_payload, "deterministic_fallback"
 
     try:
+        norm_summary = normalize_clinical_text(case.case_summary or "", site_hint=case.primary_site).normalized_text
+        norm_imaging = normalize_clinical_text(case.imaging_summary or "", site_hint=case.primary_site).normalized_text
+        norm_pathology = normalize_clinical_text(case.pathology_summary or "", site_hint=case.primary_site).normalized_text
         prompt = (
             "Extract ONLY explicitly documented staging facts from this clinical case into JSON. "
             "Do NOT guess or infer unstated fields (leave null or 'not_reported'). "
             "Do NOT compute TNM or stage groups.\n\n"
             f"Primary Site: {case.primary_site}\n"
             f"Histology: {case.histology}\n"
-            f"Case Summary: {case.case_summary}\n"
-            f"Imaging: {case.imaging_summary}\n"
-            f"Pathology: {case.pathology_summary}\n"
+            f"Case Summary: {norm_summary}\n"
+            f"Imaging: {norm_imaging or None}\n"
+            f"Pathology: {norm_pathology or None}\n"
         )
         if ollama_client is not None:
             raw_json = ollama_client(

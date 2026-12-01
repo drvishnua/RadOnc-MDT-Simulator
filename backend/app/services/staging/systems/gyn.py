@@ -15,7 +15,7 @@ def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key:
 
     if subsite_key == "endometrium":
         # FIGO 2023 Anatomic + Molecular up/down-staging
-        has_myo = "myometrial" in combined or "invasion" in combined
+        has_myo = (any(k in combined for k in ("myometrial", "myometrium", "invasion")) and not any(k in combined for k in ("no myometrial invasion", "without myometrial invasion", "confined to endometrium")))
         deep_myo = ">=50%" in combined or "outer half" in combined or ">50%" in combined
         cervical_stroma = "cervical stroma" in combined
         if features.distant_metastasis is True:
@@ -141,6 +141,74 @@ def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key:
             label=f"{figo} (c{t} {n} {m})",
             rule_citation="FIGO 2018 Cervical Cancer Staging",
             findings_used=[f"Cervix {figo} ({t} {n} {m})"],
+        )
+
+    if subsite_key == "vagina":
+        n = "N1" if features.nodal_positive is True else ("N0" if features.nodal_positive is False else "NX")
+        m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
+        if m == "M1":
+            sg, t = "FIGO Stage IVB", "T1"
+        elif any(k in combined for k in ("bladder mucosa", "rectal mucosa", "beyond true pelvis")):
+            sg, t = "FIGO Stage IVA", "T4"
+        elif "pelvic wall" in combined or "pelvic sidewall" in combined or n == "N1":
+            sg, t = "FIGO Stage III", ("T3" if "pelvic" in combined else "T1")
+        elif "paravaginal" in combined:
+            sg, t = "FIGO Stage II", "T2"
+        else:
+            sg, t = "FIGO Stage I", "T1"
+        return SiteStagingResult(
+            status="mapped",
+            site_key="vagina",
+            applicable_system="FIGO / AJCC 8th Edition Vaginal Carcinoma",
+            t=t, n=n, m=m, stage_group=sg,
+            label=f"{sg} (c{t} {n} {m})",
+            rule_citation="FIGO / AJCC 8th Edition Vaginal Carcinoma",
+            findings_used=[f"Vagina {sg}"],
+        )
+
+    if subsite_key == "gtn":
+        if any(k in combined for k in ("brain", "liver", "gastrointestinal", "kidney", "spleen", "other distant")):
+            figo_gtn = "FIGO Stage IV"
+        elif "lung" in combined or "pulmonary" in combined:
+            figo_gtn = "FIGO Stage III"
+        elif any(k in combined for k in ("vagina", "pelvis", "adnexa", "broad ligament")):
+            figo_gtn = "FIGO Stage II"
+        else:
+            figo_gtn = "FIGO Stage I"
+        m_score = re.search(r"\bwho\s{1,3}(?:prognostic\s{1,3})?(?:risk\s{1,3})?score(?:\s+of|[:=])?\s*(\d{1,2})\b", combined)
+        risk_lbl: str | None = None
+        if m_score:
+            sc = int(m_score.group(1))
+            if sc >= 13:
+                risk_lbl = f"Ultra-High Risk (WHO Score {sc})"
+            elif sc >= 7:
+                risk_lbl = f"High Risk (WHO Score {sc})"
+            else:
+                risk_lbl = f"Low Risk (WHO Score {sc})"
+        elif "ultra-high risk" in combined:
+            risk_lbl = "Ultra-High Risk (WHO >=13)"
+        elif "high risk" in combined or "high-risk" in combined:
+            risk_lbl = "High Risk (WHO 7-12)"
+        elif "low risk" in combined or "low-risk" in combined:
+            risk_lbl = "Low Risk (WHO <=6)"
+        return SiteStagingResult(
+            status="mapped",
+            site_key="gtn",
+            applicable_system="FIGO GTN + WHO Prognostic Scoring System",
+            t="NA", n="NA", m="NA", stage_group=figo_gtn,
+            label=f"{figo_gtn}" + (f" ({risk_lbl})" if risk_lbl else ""),
+            rule_citation="FIGO 2000/2021 GTN + WHO Risk Score",
+            clinical_risk_group=(
+                {
+                    "system": "WHO Prognostic Scoring System (GTN)",
+                    "risk_group": risk_lbl,
+                    "criteria_met": [figo_gtn, risk_lbl],
+                    "rule_citation": "FIGO / WHO GTN",
+                }
+                if risk_lbl
+                else None
+            ),
+            findings_used=[figo_gtn] + ([risk_lbl] if risk_lbl else []),
         )
 
     # Vulva (FIGO 2021), Vagina, Ovary (FIGO 2014)

@@ -47,6 +47,71 @@ def stage_gi(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: 
             findings_used=[f"Primary {sz} cm", f"Child-Pugh {cp}"],
         )
 
+    if subsite_key == "appendix":
+        if "lamn" in combined and not any(k in combined for k in ("t4", "perforat", "subserosa", "muscularis propria")):
+            t = "Tis(LAMN)"
+        elif "adjacent organ" in combined:
+            t = "T4b"
+        elif "perforat" in combined or "visceral peritoneum" in combined or ("acellular mucin" in combined and "serosa" in combined):
+            t = "T4a"
+        elif "subserosa" in combined or "mesoappendix" in combined:
+            t = "T3"
+        elif "muscularis propria" in combined:
+            t = "T2"
+        elif "submucosa" in combined:
+            t = "T1"
+        else:
+            t = "TX"
+        n = "N2" if ((features.nodal_count or 1) >= 4 and features.nodal_positive) else ("N1" if features.nodal_positive else ("N0" if features.nodal_positive is False else "NX"))
+        if any(k in combined for k in ("non-peritoneal", "liver metast", "lung metast")):
+            m = "M1c"
+        elif "intraperitoneal tumor" in combined or "peritoneal carcinomatosis" in combined:
+            m = "M1b"
+        elif "acellular mucin" in combined:
+            m = "M1a"
+        elif features.distant_metastasis:
+            m = "M1b"
+        elif features.distant_metastasis is False:
+            m = "M0"
+        else:
+            m = "MX"
+        if m == "M1c":
+            sg = "Stage IVC"
+        elif m == "M1b":
+            sg = "Stage IVB"
+        elif m == "M1a":
+            sg = "Stage IVA"
+        elif t == "Tis(LAMN)" and n == "N0" and m == "M0":
+            sg = "Stage 0"
+        elif n == "N2":
+            sg = "Stage IIIC"
+        elif n == "N1" and t in ("T3", "T4a", "T4b"):
+            sg = "Stage IIIB"
+        elif n == "N1":
+            sg = "Stage IIIA"
+        elif t == "T4b":
+            sg = "Stage IIC"
+        elif t == "T4a":
+            sg = "Stage IIB"
+        elif t == "T3":
+            sg = "Stage IIA"
+        elif t in ("T1", "T2"):
+            sg = "Stage I"
+        else:
+            sg = "Stage Pending"
+        return SiteStagingResult(
+            status="mapped",
+            site_key="appendix",
+            applicable_system="AJCC 8th Edition Appendiceal Carcinoma / LAMN",
+            t=t,
+            n=n,
+            m=m,
+            stage_group=sg,
+            label=f"{t} {n} {m} ({sg})",
+            rule_citation="AJCC 8th Edition Appendiceal Carcinoma / LAMN",
+            findings_used=findings,
+        )
+
     if subsite_key == "anal":
         sz = features.tumor_size_cm
         t = "T4" if any(k in combined for k in ("vagina", "urethra", "bladder")) else ("T3" if (sz and sz > 5.0) else ("T2" if (sz and sz > 2.0) else ("T1" if sz else "TX")))
@@ -69,7 +134,8 @@ def stage_gi(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: 
     # Colorectal / Rectum / Esophagus / Gastric / Pancreas
     if subsite_key == "pancreas":
         sz = features.tumor_size_cm
-        if any(k in combined for k in ("celiac axis", "superior mesenteric artery", "sma ", "common hepatic artery")):
+        has_vasc_neg = any(k in combined for k in ("no celiac", "no sma", "no superior mesenteric", "no common hepatic", "no vascular encasement", "without celiac", "without sma", "without vascular"))
+        if not has_vasc_neg and any(k in combined for k in ("celiac axis", "superior mesenteric artery", "sma ", "common hepatic artery")):
             t = "T4"
         elif sz is not None:
             t = "T3" if sz > 4.0 else ("T2" if sz > 2.0 else "T1")
