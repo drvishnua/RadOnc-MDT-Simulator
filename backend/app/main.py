@@ -18,6 +18,7 @@ from app.schemas import (
     AgentAssessmentRequest, BatchRunRequest, CaseValidationResult,
     PatientCaseUpdateRequest, PatientRegistrationRequest, PatientRunRequest, SelectedAgentsRequest, SyntheticCase, CaseIntakeScreenRequest,
     IntakeSessionCreateRequest, IntakeEventRequest, IntakeAcceptRequest, IntakePromoteRequest,
+    IntakeParseRequest, IntakeReplyRequest,
 )
 from app.services.case_integrity import build_case_validation_warnings
 from app.services.intake_screening import screen_case_intake
@@ -707,6 +708,58 @@ async def get_final_mdt_report(run_id: str) -> dict[str, object]:
 async def create_pre_mdt_intake(request: IntakeSessionCreateRequest) -> dict[str, object]:
     """Start a new persisted, auditable pre-MDT intake session."""
     return create_intake_session(request.case)
+
+
+@app.post("/api/intakes/parse")
+async def parse_pre_mdt_intake_text(request: IntakeParseRequest) -> dict[str, object]:
+    """Parse unstructured clinical text into structured intake fields, PHI alerts, and safety flags."""
+    from app.services.intake.clinical_parser import parse_clinical_intake_text
+
+    return parse_clinical_intake_text(request.raw_text, use_llm=request.use_llm)
+
+
+@app.post("/api/intakes/{session_id}/reply")
+async def reply_to_pre_mdt_intake(
+    session_id: str, request: IntakeReplyRequest,
+) -> dict[str, object]:
+    """Parse a natural-language reply and append verified events into the intake audit chain."""
+    from app.services.intake.question_engine import parse_conversational_reply
+
+    try:
+        session = get_intake_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Intake session not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="Intake audit integrity verification failed.") from exc
+
+    case = SyntheticCase.model_validate(session["case"])
+    active_q = (
+        {"domain": request.active_domain, "field_id": request.active_field_id}
+        if request.active_domain
+        else session["screening"].get("next_question")
+    )
+    events = parse_conversational_reply(request.reply_text, active_question=active_q, case=case)
+    try:
+        for ev in events:
+            session = record_intake_event(
+                session_id,
+                event_type=ev["event_type"],
+                field_id=ev.get("field_id"),
+                value=ev.get("value"),
+                domain=ev.get("domain"),
+                source_text=request.reply_text,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    screening = session.get("screening") or {}
+    return {
+        "session": session,
+        "applied_events": events,
+        "next_question": screening.get("next_question"),
+        "phi_alerts": screening.get("phi_alerts", []),
+        "safety_flags": screening.get("safety_flags", []),
+    }
 
 
 @app.get("/api/intakes/{session_id}")

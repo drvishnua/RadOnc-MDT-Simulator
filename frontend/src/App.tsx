@@ -7,6 +7,7 @@ import {
   emptyForm,
   linesToList,
   optionalText,
+  replyToIntakeSessionApi,
 } from "./caseFormHelpers.js";
 import TopNavbar from "./components/vmdt/TopNavbar.js";
 import UserProfileDrawer from "./components/vmdt/UserProfileDrawer.js";
@@ -25,6 +26,7 @@ import type {
   BatchRunSummary,
   FinalMDTReport,
   IntakeScreening,
+  IntakeSessionState,
   PatientDetail,
   PreMDTStagingAssessment,
   RoundAgentResult,
@@ -133,6 +135,8 @@ export function App() {
 
   const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
   const [isScanningAudit, setIsScanningAudit] = useState(false);
+  const [activeIntakeSession, setActiveIntakeSession] = useState<IntakeSessionState | null>(null);
+  const [intakeBusy, setIntakeBusy] = useState(false);
 
   // Page 4 real simulation state
   const [simState, setSimState] = useState<"idle" | "running" | "paused" | "completed" | "stopped">("idle");
@@ -289,7 +293,10 @@ export function App() {
         const res = await fetch(`${API_BASE}/api/cases/screen-intake`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ case: payload, declined_domains: [] }),
+          body: JSON.stringify({
+            case: payload,
+            declined_domains: activeIntakeSession?.declined_domains ?? [],
+          }),
         });
         if (res.ok) {
           const screening = (await res.json()) as IntakeScreening;
@@ -734,6 +741,71 @@ export function App() {
     [finalizeAndArchiveCase, preMdtStaging, roundSeatConclusions, roundSeatStatuses, stopPolling],
   );
 
+  const syncSessionToForm = useCallback((sess: IntakeSessionState) => {
+    setActiveIntakeSession(sess);
+    if (sess.case) {
+      const mapped = caseSnapshotToForm(sess.case);
+      setForm((prev) => ({
+        ...prev,
+        ...Object.fromEntries(
+          Object.entries(mapped).filter(([k, v]) => k !== "patient_name" && Boolean(String(v || "").trim())),
+        ),
+      }));
+    }
+  }, []);
+
+  const handleStartIntakeSession = async () => {
+    setIntakeBusy(true);
+    try {
+      const payload = buildCasePayload();
+      const res = await fetch(`${API_BASE}/api/intakes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case: payload }),
+      });
+      if (res.ok) {
+        const sess = (await res.json()) as IntakeSessionState;
+        setActiveIntakeSession(sess);
+      }
+    } finally {
+      setIntakeBusy(false);
+    }
+  };
+
+  const handleSendIntakeReply = async (replyText: string) => {
+    if (!activeIntakeSession) return;
+    setIntakeBusy(true);
+    try {
+      const nextQ = activeIntakeSession.screening?.next_question;
+      const resp = await replyToIntakeSessionApi(activeIntakeSession.session_id, {
+        reply_text: replyText,
+        active_domain: nextQ?.domain ?? null,
+        active_field_id: nextQ?.field_id ?? null,
+      });
+      syncSessionToForm(resp.session);
+    } finally {
+      setIntakeBusy(false);
+    }
+  };
+
+  const handleDeclineIntakeDomain = async (domain: string) => {
+    if (!activeIntakeSession) return;
+    setIntakeBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/intakes/${activeIntakeSession.session_id}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_type: "DECLINE_DOMAIN", domain }),
+      });
+      if (res.ok) {
+        const sess = (await res.json()) as IntakeSessionState;
+        syncSessionToForm(sess);
+      }
+    } finally {
+      setIntakeBusy(false);
+    }
+  };
+
   // Real pipeline: /api/intakes -> /accept -> /promote -> /api/patients/{id}/runs (full_simulation: true)
   const handleStartSimulation = async () => {
     setSimError(null);
@@ -757,19 +829,26 @@ export function App() {
 
     try {
       const payload = buildCasePayload();
-      // 1. Create intake session
-      const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ case: payload }),
-      });
-      if (!intakeRes.ok) {
-        throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
+      let sessionId =
+        activeIntakeSession && activeIntakeSession.state === "SCREENING"
+          ? activeIntakeSession.session_id
+          : null;
+      if (!sessionId) {
+        // 1. Create intake session if not already started on Page 2
+        const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ case: payload }),
+        });
+        if (!intakeRes.ok) {
+          throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
+        }
+        const intakeData = (await intakeRes.json()) as { session_id: string };
+        sessionId = intakeData.session_id;
       }
-      const intakeData = (await intakeRes.json()) as { session_id: string };
 
       // 2. Accept intake (with any preserved gaps)
-      const acceptRes = await fetch(`${API_BASE}/api/intakes/${intakeData.session_id}/accept`, {
+      const acceptRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmed: true }),
@@ -782,11 +861,12 @@ export function App() {
       const rawName = (form.patient_name || "").trim();
       const patientName =
         rawName.length >= 2 ? rawName : payload.scenario_title.slice(0, 80) || "Synthetic Patient";
-      const promoteRes = await fetch(`${API_BASE}/api/intakes/${intakeData.session_id}/promote`, {
+      const promoteRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/promote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ patient_name: patientName }),
       });
+      setActiveIntakeSession(null);
       if (!promoteRes.ok) {
         throw new Error(await readApiError(promoteRes, "Failed to promote case to patient version."));
       }
@@ -1064,9 +1144,20 @@ export function App() {
               <Page2Intake
                 form={form}
                 voiceLanguage={settings.voiceLanguage}
+                intakeSession={activeIntakeSession}
+                intakeBusy={intakeBusy}
+                onStartIntakeSession={() => void handleStartIntakeSession()}
+                onSendIntakeReply={(txt) => void handleSendIntakeReply(txt)}
+                onDeclineIntakeDomain={(dom) => void handleDeclineIntakeDomain(dom)}
                 onChangeField={(k, v) => setForm((prev) => ({ ...prev, [k]: v }))}
-                onLoadPreset={(presetForm) => setForm({ ...emptyForm, ...presetForm })}
-                onResetForm={() => setForm({ ...emptyForm })}
+                onLoadPreset={(presetForm) => {
+                  setActiveIntakeSession(null);
+                  setForm({ ...emptyForm, ...presetForm });
+                }}
+                onResetForm={() => {
+                  setActiveIntakeSession(null);
+                  setForm({ ...emptyForm });
+                }}
                 onBackToHall={() => setCurrentPage("hall")}
                 onProceedToAudit={() => {
                   setCurrentPage("audit");
@@ -1193,6 +1284,7 @@ export function App() {
                 }
                 onExportJson={() => exportCaseAsJson(activeDecisionCase)}
                 onStartNewCase={() => {
+                  setActiveIntakeSession(null);
                   setForm({ ...emptyForm });
                   setSimState("idle");
                   setCurrentPage("intake");
@@ -1226,6 +1318,7 @@ export function App() {
                   setCurrentPage("simulation");
                 }}
                 onCloneRerun={(c) => {
+                  setActiveIntakeSession(null);
                   setForm(caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload));
                   setCurrentPage("intake");
                 }}

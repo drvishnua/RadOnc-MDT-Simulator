@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -10,11 +11,15 @@ import {
   MicOff,
   Paperclip,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   X,
 } from "lucide-react";
+import { parseIntakeTextApi } from "../caseFormHelpers.js";
+import { ConversationalIntakePanel } from "../components/ConversationalIntakePanel.js";
 import { IntakeHostIllustration } from "../components/vmdt/DoctorAvatar.js";
 import { PRESET_CASES } from "../presetCases.js";
+import type { IntakeSessionState, PhiAlert, SafetyFlag } from "../types.js";
 
 interface Page2IntakeProps {
   form: Record<string, string>;
@@ -24,6 +29,11 @@ interface Page2IntakeProps {
   onBackToHall: () => void;
   onProceedToAudit: () => void;
   voiceLanguage: string;
+  intakeSession?: IntakeSessionState | null;
+  intakeBusy?: boolean;
+  onStartIntakeSession?: () => void;
+  onSendIntakeReply?: (replyText: string) => void;
+  onDeclineIntakeDomain?: (domain: string) => void;
 }
 
 type SpeechRec = {
@@ -45,13 +55,47 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
   onBackToHall,
   onProceedToAudit,
   voiceLanguage,
+  intakeSession = null,
+  intakeBusy = false,
+  onStartIntakeSession,
+  onSendIntakeReply,
+  onDeclineIntakeDomain,
 }) => {
   const [focusedSection, setFocusedSection] = useState<string>("welcome");
   const [activeInputKey, setActiveInputKey] = useState<string>("case_summary");
   const [isListening, setIsListening] = useState(false);
   const [autoFillOpen, setAutoFillOpen] = useState(false);
   const [rawNote, setRawNote] = useState("");
+  const [useLlmHybrid, setUseLlmHybrid] = useState(false);
+  const [isParsing, setIsParsing] = useState(false);
+  const [phiAlerts, setPhiAlerts] = useState<PhiAlert[]>([]);
+  const [phiConfirmed, setPhiConfirmed] = useState(false);
+  const [safetyFlags, setSafetyFlags] = useState<SafetyFlag[]>([]);
   const recognitionRef = useRef<SpeechRec | null>(null);
+
+  useEffect(() => {
+    if (!(form.case_summary || "").trim()) {
+      setPhiAlerts([]);
+      setPhiConfirmed(false);
+      setSafetyFlags([]);
+    }
+  }, [form.case_summary]);
+
+  const handleLoadPreset = (presetForm: Record<string, string>) => {
+    setPhiAlerts([]);
+    setPhiConfirmed(false);
+    setSafetyFlags([]);
+    setRawNote("");
+    onLoadPreset(presetForm);
+  };
+
+  const handleResetForm = () => {
+    setPhiAlerts([]);
+    setPhiConfirmed(false);
+    setSafetyFlags([]);
+    setRawNote("");
+    onResetForm();
+  };
 
   const demoValid = Boolean((form.patient_name || form.age_years || form.sex_at_birth).trim());
   const stageValid = Boolean((form.primary_site || form.histology || form.scenario_title).trim());
@@ -119,13 +163,52 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
     rec.start();
   };
 
-  const applyAiAutoFill = () => {
+  const applyAiAutoFill = async () => {
     const text = rawNote.trim();
     if (!text) {
       setAutoFillOpen(false);
       return;
     }
     onChangeField("case_summary", text);
+    setIsParsing(true);
+    try {
+      const parsed = await parseIntakeTextApi({ raw_text: text, use_llm: useLlmHybrid });
+      const ef = parsed.extracted_fields || {};
+      const setIfEmpty = (key: string, val: unknown) => {
+        if (val === null || val === undefined) return;
+        if ((form[key] || "").trim()) return;
+        if (Array.isArray(val)) {
+          if (val.length > 0) onChangeField(key, val.map(String).join("\n"));
+        } else if (String(val).trim()) {
+          onChangeField(key, String(val));
+        }
+      };
+      setIfEmpty("age_years", ef.age_years);
+      setIfEmpty("sex_at_birth", ef.sex_at_birth);
+      setIfEmpty("primary_site", ef.primary_site);
+      setIfEmpty("histology", ef.histology);
+      setIfEmpty("performance_status", ef.performance_status);
+      setIfEmpty("pathology_summary", ef.pathology_summary);
+      setIfEmpty("imaging_summary", ef.imaging_summary);
+      setIfEmpty("relevant_comorbidities", ef.relevant_comorbidities);
+      setIfEmpty("current_medications", ef.current_medications);
+      setIfEmpty("known_allergies", ef.known_allergies);
+      setIfEmpty("prior_treatment", ef.prior_treatment);
+      setIfEmpty("patient_goals", ef.patient_goals);
+      if (ef.primary_site && (!form.scenario_title || form.scenario_title === "Multidisciplinary oncology case")) {
+        onChangeField("scenario_title", `${String(ef.primary_site)} oncology consultation`);
+      }
+      setPhiAlerts(parsed.phi_alerts || []);
+      setPhiConfirmed(false);
+      setSafetyFlags(parsed.safety_flags || []);
+      setAutoFillOpen(false);
+      setRawNote("");
+      return;
+    } catch {
+      // Graceful fallback to local regex extraction if backend parse is unavailable
+    } finally {
+      setIsParsing(false);
+    }
 
     const ageMatch = text.match(/\b(\d{2})\s*(?:year[- ]?old|yo|y\/o|M|F)\b/i);
     if (ageMatch && !form.age_years) onChangeField("age_years", ageMatch[1]);
@@ -194,7 +277,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
             defaultValue=""
             onChange={(e) => {
               const found = PRESET_CASES.find((p) => p.id === e.target.value);
-              if (found) onLoadPreset(found.form as unknown as Record<string, string>);
+              if (found) handleLoadPreset(found.form as unknown as Record<string, string>);
             }}
             className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
@@ -231,6 +314,60 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
           </div>
 
           <div className="mdt-scroll flex-1 space-y-4 overflow-y-auto px-6 py-4">
+            {(() => {
+              const activePhi = phiAlerts.length > 0 ? phiAlerts : (intakeSession?.screening?.phi_alerts ?? []);
+              const activeFlags = safetyFlags.length > 0 ? safetyFlags : (intakeSession?.screening?.safety_flags ?? []);
+              return (
+                <>
+                  {activePhi.length > 0 && (
+                    <div
+                      role="alert"
+                      aria-label="PHI Warning Banner"
+                      className="rounded-xl border border-rose-400 bg-rose-50 p-3.5 text-xs text-rose-900 dark:border-rose-500/50 dark:bg-rose-950/50 dark:text-rose-100"
+                    >
+                      <div className="flex items-center gap-2 font-bold">
+                        <ShieldAlert className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                        <span>Potential PHI / PII Detected ({activePhi.length})</span>
+                      </div>
+                      <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+                        {activePhi.map((a, idx) => (
+                          <li key={`${a.category}-${idx}`}>
+                            <strong>{a.category}</strong> ({a.match_preview}): {a.reason}
+                          </li>
+                        ))}
+                      </ul>
+                      <label className="mt-2.5 flex items-center gap-2 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={phiConfirmed}
+                          onChange={(e) => setPhiConfirmed(e.target.checked)}
+                          className="rounded border-rose-400"
+                        />
+                        <span>Confirm case is de-identified / synthetic before proceeding</span>
+                      </label>
+                    </div>
+                  )}
+                  {activeFlags.length > 0 && (
+                    <div aria-label="RadOnc Safety Flags" className="flex flex-wrap gap-2">
+                      {activeFlags.map((f) => (
+                        <div
+                          key={f.code}
+                          title={f.detail}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                            f.severity === "critical"
+                              ? "border-rose-500/60 bg-rose-500/15 text-rose-800 dark:text-rose-200"
+                              : "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                          }`}
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{f.title}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             {/* Section 1: Patient Summary & Demographics */}
             <div
               onFocus={() => setFocusedSection("demographics")}
@@ -454,7 +591,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/90 px-6 py-3.5 rounded-b-2xl dark:border-slate-800 dark:bg-slate-900/90">
             <button
               type="button"
-              onClick={onResetForm}
+              onClick={handleResetForm}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <RotateCcw className="h-4 w-4" />
@@ -462,8 +599,9 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
             </button>
             <button
               type="button"
+              disabled={(phiAlerts.length > 0 || (intakeSession?.screening?.phi_alerts?.length ?? 0) > 0) && !phiConfirmed}
               onClick={onProceedToAudit}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition-all hover:from-emerald-400 hover:to-emerald-500"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition-all hover:from-emerald-400 hover:to-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span>Audit Case Details</span>
               <ArrowRight className="h-4 w-4" />
@@ -516,6 +654,18 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
             </div>
           </div>
 
+          {onStartIntakeSession && onSendIntakeReply && onDeclineIntakeDomain && (
+            <div className="mb-3 w-full max-w-sm">
+              <ConversationalIntakePanel
+                session={intakeSession}
+                busy={intakeBusy}
+                onStartSession={onStartIntakeSession}
+                onSendReply={onSendIntakeReply}
+                onDeclineDomain={onDeclineIntakeDomain}
+              />
+            </div>
+          )}
+
           <IntakeHostIllustration mode="intake" listening={isListening} className="min-h-0 flex-1 w-full" />
         </motion.div>
       </div>
@@ -557,6 +707,15 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                 placeholder="e.g., 54-year-old male with cT2 N0 M0 squamous cell carcinoma of right lateral tongue. CECT neck shows 1.9 cm ipsilateral level II lymph node; chest CT negative..."
                 className={`${inputClass} mt-3 resize-none`}
               />
+              <label className="mt-3 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={useLlmHybrid}
+                  onChange={(e) => setUseLlmHybrid(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Use Local LLM Hybrid (qwen3.5:4b) for unreported fields</span>
+              </label>
               <div className="mt-4 flex justify-end gap-2">
                 <button
                   type="button"
@@ -567,10 +726,11 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={applyAiAutoFill}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                  disabled={isParsing}
+                  onClick={() => void applyAiAutoFill()}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
-                  Extract & Populate
+                  {isParsing ? "Extracting..." : "Extract & Populate"}
                 </button>
               </div>
             </motion.div>
