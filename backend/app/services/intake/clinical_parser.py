@@ -137,32 +137,52 @@ def _extract_llm_missing_fields(raw_text: str, missing_fields: list[str]) -> dic
         + raw_text[:3000]
     )
     try:
-        with httpx.Client(timeout=12.0) as client:
-            resp = client.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
-                json={
-                    "model": OLLAMA_MODEL,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "format": "json",
-                    "stream": False,
-                    "options": {"temperature": 0.0},
-                },
+        from app.services.llm.router import generate_structured_sync
+        from app.services.llm.settings_store import resolve_tier_route
+
+        if resolve_tier_route("intake_parser").get("provider") != "ollama":
+            from pydantic import BaseModel, ConfigDict
+
+            class _IntakeFieldsEnvelope(BaseModel):
+                model_config = ConfigDict(extra="allow")
+
+            model_obj, _ = generate_structured_sync(
+                "intake_parser",
+                prompt,
+                _IntakeFieldsEnvelope,
+                temperature=0.0,
+                num_predict=600,
+                timeout_s=12.0,
+                phi_scan_text=raw_text,
             )
-            resp.raise_for_status()
-            content = resp.json().get("message", {}).get("content", "{}")
-            parsed = json.loads(content)
-            if not isinstance(parsed, dict):
-                return {}
-            raw_low = raw_text.lower()
-            verified: dict[str, Any] = {}
-            for k in missing_fields:
-                v = parsed.get(k)
-                if v in (None, "", []):
-                    continue
-                if isinstance(v, str) and v.lower() not in raw_low and k in ("primary_site", "histology", "patient_goals"):
-                    continue
-                verified[k] = v
-            return verified
+            parsed = model_obj.model_dump()
+        else:
+            with httpx.Client(timeout=12.0) as client:
+                resp = client.post(
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json={
+                        "model": OLLAMA_MODEL,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "format": "json",
+                        "stream": False,
+                        "options": {"temperature": 0.0},
+                    },
+                )
+                resp.raise_for_status()
+                content = resp.json().get("message", {}).get("content", "{}")
+                parsed = json.loads(content)
+        if not isinstance(parsed, dict):
+            return {}
+        raw_low = raw_text.lower()
+        verified: dict[str, Any] = {}
+        for k in missing_fields:
+            v = parsed.get(k)
+            if v in (None, "", []):
+                continue
+            if isinstance(v, str) and v.lower() not in raw_low and k in ("primary_site", "histology", "patient_goals"):
+                continue
+            verified[k] = v
+        return verified
     except Exception:
         return {}
 

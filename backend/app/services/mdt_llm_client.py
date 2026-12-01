@@ -21,6 +21,8 @@ from app.round_schemas import (
 )
 from app.services.chair_report_quality import count_distinct_role_positions
 from app.services.gpu_telemetry import record_current_telemetry
+from app.services.llm.router import generate_structured_async
+from app.services.llm.settings_store import resolve_tier_route
 from app.services.ollama import AgentGenerationError, OllamaUnavailable
 
 T = TypeVar("T", bound=BaseModel)
@@ -39,7 +41,14 @@ def _context_window_for_schema(schema_type: type[BaseModel]) -> int:
     return OLLAMA_NUM_CTX
 
 
-async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: int) -> T:
+async def _generate_structured(
+    prompt: str,
+    schema_type: type[T],
+    max_tokens: int,
+    *,
+    tier: str = "mdt_panelists",
+    phi_scan_text: str | None = None,
+) -> T:
     system = (
         "You are an expert specialist clinician in an educational Multidisciplinary Tumor Board (MDT) discussion. "
         "Speak directly, concisely, and authoritatively like a clinician speaking aloud in an MDT meeting—not writing an essay or bureaucratic audit. "
@@ -50,6 +59,24 @@ async def _generate_structured(prompt: str, schema_type: type[T], max_tokens: in
         "Be concise and return only a JSON object that validates against the supplied schema."
     )
     num_ctx = _context_window_for_schema(schema_type)
+    route = resolve_tier_route(tier)
+    if route.get("provider") != "ollama":
+        try:
+            result, _ = await generate_structured_async(
+                tier,
+                prompt,
+                schema_type,
+                system_prompt=system,
+                temperature=0.1,
+                num_predict=max_tokens,
+                num_ctx=num_ctx,
+                timeout_s=GENERATION_REQUEST_TIMEOUT_SECONDS,
+                phi_scan_text=phi_scan_text,
+            )
+            return result
+        except Exception as exc:
+            raise OllamaUnavailable(f"LLM router could not complete this MDT round: {exc}") from exc
+
     request_body = {
         "model": OLLAMA_MODEL,
         "system": system,

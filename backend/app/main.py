@@ -21,6 +21,8 @@ from app.schemas import (
     IntakeParseRequest, IntakeReplyRequest,
     EvidenceItemOut, EvidenceSearchResponse, EvidenceSyncRequest, EvidenceSyncResponse,
     EvidenceStatsResponse, CitationVerifyRequest, CitationVerifyResponse,
+    LlmProviderCatalogResponse, LlmProviderTestRequest, LlmProviderTestResponse,
+    LlmSettingsResponse, LlmSettingsUpdateRequest,
 )
 from app.services.case_integrity import build_case_validation_warnings
 from app.services.intake_screening import screen_case_intake
@@ -56,6 +58,12 @@ async def lifespan(app: FastAPI):
         maybe_start_background_freshness_sync()
     except Exception as exc:
         logger.warning("Evidence grid startup non-blocking warning: %s", exc)
+    try:
+        from app.services.llm.settings_store import initialize_llm_settings_table
+
+        initialize_llm_settings_table()
+    except Exception as exc:
+        logger.warning("LLM settings startup non-blocking warning: %s", exc)
     # Ensure Ollama daemon is running and model is verified on startup
     try:
         status = await ensure_ollama_service_and_model(auto_pull=True)
@@ -84,7 +92,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
@@ -931,6 +939,44 @@ async def verify_evidence_citations(request: CitationVerifyRequest) -> CitationV
         allowed_ids=set(request.allowed_ids or []),
     )
     return CitationVerifyResponse(**res)
+
+
+@app.get("/api/llm/settings", response_model=LlmSettingsResponse)
+async def read_llm_settings() -> LlmSettingsResponse:
+    from app.services.llm.settings_store import get_llm_settings
+
+    return LlmSettingsResponse(**get_llm_settings(include_secrets=False))
+
+
+@app.put("/api/llm/settings", response_model=LlmSettingsResponse)
+async def save_llm_settings(request: LlmSettingsUpdateRequest) -> LlmSettingsResponse:
+    from app.services.llm.settings_store import update_llm_settings
+
+    try:
+        updated = update_llm_settings(request.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return LlmSettingsResponse(**updated)
+
+
+@app.get("/api/llm/providers", response_model=LlmProviderCatalogResponse)
+async def list_llm_providers() -> LlmProviderCatalogResponse:
+    from app.services.llm.settings_store import get_provider_catalog
+
+    return LlmProviderCatalogResponse(providers=get_provider_catalog())
+
+
+@app.post("/api/llm/test-provider", response_model=LlmProviderTestResponse)
+async def test_llm_provider(request: LlmProviderTestRequest) -> LlmProviderTestResponse:
+    from app.services.llm.router import test_provider_connection
+
+    res = await test_provider_connection(
+        request.provider,
+        model=request.model,
+        api_key=request.api_key,
+        base_url=request.base_url,
+    )
+    return LlmProviderTestResponse(**res)
 
 
 def mount_frontend_assets(application: FastAPI, dist_directory: Path) -> bool:

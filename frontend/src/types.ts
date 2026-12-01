@@ -615,3 +615,80 @@ export interface CitationVerifyResponse {
   verification_rate: number;
   total_detected: number;
 }
+
+export type LlmProviderId =
+  | "ollama"
+  | "gemini"
+  | "groq"
+  | "openrouter"
+  | "openai_compatible";
+
+export type LlmTierId =
+  | "intake_parser"
+  | "staging_extractor"
+  | "evidence_manager"
+  | "mdt_panelists"
+  | "mdt_chair";
+
+export interface TierRouteConfig {
+  provider: LlmProviderId | string;
+  model: string;
+}
+
+export interface ProviderConfigPublic {
+  base_url: string;
+  has_api_key: boolean;
+  masked_key?: string | null;
+  using_env_key: boolean;
+  default_models: string[];
+}
+
+export interface ProviderConfigUpdate {
+  base_url?: string | null;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+}
+
+export interface LlmSettingsResponse {
+  providers: Record<string, ProviderConfigPublic>;
+  tiers: Record<string, TierRouteConfig>;
+  enforce_cloud_phi_gate: boolean;
+  fallback_to_local_ollama: boolean;
+  updated_at?: string | null;
+}
+
+export interface LlmSettingsUpdateRequest {
+  providers?: Record<string, ProviderConfigUpdate>;
+  tiers?: Record<string, TierRouteConfig>;
+  enforce_cloud_phi_gate?: boolean;
+  fallback_to_local_ollama?: boolean;
+}
+
+export interface LlmProviderCatalogItem {
+  id: string;
+  label: string;
+  kind: string;
+  default_base_url: string;
+  requires_key: boolean;
+  env_var?: string | null;
+  default_models: string[];
+}
+
+export interface LlmProviderCatalogResponse {
+  providers: LlmProviderCatalogItem[];
+}
+
+export interface LlmProviderTestRequest {
+  provider: string;
+  model?: string | null;
+  api_key?: string | null;
+  base_url?: string | null;
+}
+
+export interface LlmProviderTestResponse {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  error?: string | null;
+}

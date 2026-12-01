@@ -421,3 +421,66 @@ class CitationVerifyResponse(StrictModel):
     hallucination_flags: list[str] = Field(default_factory=list)
     verification_rate: float = 1.0
     total_detected: int = 0
+
+
+class TierRouteConfig(StrictModel):
+    provider: str = Field(min_length=1, max_length=60)
+    model: str = Field(min_length=1, max_length=160)
+
+
+class ProviderConfigPublic(StrictModel):
+    base_url: str = ""
+    has_api_key: bool = False
+    masked_key: str | None = None
+    using_env_key: bool = False
+    default_models: list[str] = Field(default_factory=list)
+
+
+class ProviderConfigUpdate(StrictModel):
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=500)
+    clear_api_key: bool = False
+
+
+class LlmSettingsResponse(StrictModel):
+    providers: dict[str, ProviderConfigPublic] = Field(default_factory=dict)
+    tiers: dict[str, TierRouteConfig] = Field(default_factory=dict)
+    enforce_cloud_phi_gate: bool = True
+    fallback_to_local_ollama: bool = True
+    updated_at: str | None = None
+
+
+class LlmSettingsUpdateRequest(StrictModel):
+    providers: dict[str, ProviderConfigUpdate] | None = None
+    tiers: dict[str, TierRouteConfig] | None = None
+    enforce_cloud_phi_gate: bool | None = None
+    fallback_to_local_ollama: bool | None = None
+
+
+class LlmProviderCatalogItem(StrictModel):
+    id: str
+    label: str
+    kind: str
+    default_base_url: str
+    requires_key: bool
+    env_var: str | None = None
+    default_models: list[str] = Field(default_factory=list)
+
+
+class LlmProviderCatalogResponse(StrictModel):
+    providers: list[LlmProviderCatalogItem] = Field(default_factory=list)
+
+
+class LlmProviderTestRequest(StrictModel):
+    provider: str = Field(min_length=1, max_length=60)
+    model: str | None = Field(default=None, max_length=160)
+    api_key: str | None = Field(default=None, max_length=500)
+    base_url: str | None = Field(default=None, max_length=300)
+
+
+class LlmProviderTestResponse(StrictModel):
+    ok: bool
+    provider: str
+    model: str
+    latency_ms: float
+    error: str | None = None

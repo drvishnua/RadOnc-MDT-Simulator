@@ -27,6 +27,8 @@ from app.schemas import SyntheticCase
 from app.services import evidence_retrieval, reference_catalogue
 from app.services.case_integrity import audit_unverified_case_claims, build_case_prompt_context, build_source_case_facts
 from app.services.gpu_telemetry import record_current_telemetry
+from app.services.llm.router import generate_structured_async
+from app.services.llm.settings_store import resolve_tier_route
 
 logger = logging.getLogger(__name__)
 
@@ -327,65 +329,81 @@ async def generate_agent_assessment(
         "assumptions, unknowns, evidence_gaps, uncertainty_notes, disagreement_notes, confidence."
     )
 
-    request_body: dict[str, Any] = {
-        "model": OLLAMA_MODEL,
-        "system": system_prompt,
-        "prompt": prompt,
-        "format": schema,
-        "stream": False,
-        "think": False,
-        "keep_alive": "30m",
-        "options": {
-            "temperature": 0.4,
-            "num_predict": 1800,
-            "num_ctx": OLLAMA_NUM_CTX,
-        },
-    }
-
-    try:
-        async with httpx.AsyncClient(
-            base_url=OLLAMA_BASE_URL,
-            timeout=httpx.Timeout(180.0, connect=5.0),
-        ) as client:
-            response = await client.post("/api/generate", json=request_body)
-            response.raise_for_status()
-            payload = response.json()
-            prompt_tokens = payload.get("prompt_eval_count")
-            if isinstance(prompt_tokens, int) and prompt_tokens >= OLLAMA_NUM_CTX - 64:
-                logger.warning(
-                    "Ollama prompt_tokens (%d) approached/exceeded num_ctx (%d) for %s (model=%s); context truncation may occur.",
-                    prompt_tokens,
-                    OLLAMA_NUM_CTX,
-                    profile.get("agent_id", ""),
-                    OLLAMA_MODEL,
-                )
-            record_current_telemetry(payload)
-    except (httpx.HTTPError, ValueError) as exc:
-        raise OllamaUnavailable("The local Ollama server could not complete the request.") from exc
-
-    raw_response = payload.get("response")
-    if not isinstance(raw_response, str) or not raw_response.strip():
-        raise AgentGenerationError("The local model returned an empty response.")
-
-    try:
-        decoded = json.loads(raw_response)
-        draft = AgentDraft.model_validate(decoded)
-    except json.JSONDecodeError as exc:
-        done_reason = payload.get("done_reason", "unknown")
-        eval_count = payload.get("eval_count", "unknown")
-        raise AgentGenerationError(
-            "The local model did not return valid JSON "
-            f"(done_reason={done_reason}, eval_count={eval_count}, output_chars={len(raw_response)})."
-        ) from exc
-    except (ValidationError, TypeError) as exc:
-        if isinstance(exc, ValidationError):
-            details = "; ".join(
-                ".".join(str(part) for part in item["loc"]) + ": " + item["msg"]
-                for item in exc.errors()
+    if resolve_tier_route("mdt_panelists").get("provider") != "ollama":
+        try:
+            draft, _ = await generate_structured_async(
+                "mdt_panelists",
+                prompt,
+                AgentDraft,
+                system_prompt=system_prompt,
+                temperature=0.4,
+                num_predict=1800,
+                num_ctx=OLLAMA_NUM_CTX,
+                timeout_s=180.0,
+                phi_scan_text=case.case_summary,
             )
-        else:
-            details = type(exc).__name__
-        raise AgentGenerationError("Draft schema validation failed: " + details) from exc
+        except Exception as exc:
+            raise OllamaUnavailable(f"LLM router could not complete the request: {exc}") from exc
+    else:
+        request_body: dict[str, Any] = {
+            "model": OLLAMA_MODEL,
+            "system": system_prompt,
+            "prompt": prompt,
+            "format": schema,
+            "stream": False,
+            "think": False,
+            "keep_alive": "30m",
+            "options": {
+                "temperature": 0.4,
+                "num_predict": 1800,
+                "num_ctx": OLLAMA_NUM_CTX,
+            },
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                base_url=OLLAMA_BASE_URL,
+                timeout=httpx.Timeout(180.0, connect=5.0),
+            ) as client:
+                response = await client.post("/api/generate", json=request_body)
+                response.raise_for_status()
+                payload = response.json()
+                prompt_tokens = payload.get("prompt_eval_count")
+                if isinstance(prompt_tokens, int) and prompt_tokens >= OLLAMA_NUM_CTX - 64:
+                    logger.warning(
+                        "Ollama prompt_tokens (%d) approached/exceeded num_ctx (%d) for %s (model=%s); context truncation may occur.",
+                        prompt_tokens,
+                        OLLAMA_NUM_CTX,
+                        profile.get("agent_id", ""),
+                        OLLAMA_MODEL,
+                    )
+                record_current_telemetry(payload)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise OllamaUnavailable("The local Ollama server could not complete the request.") from exc
+
+        raw_response = payload.get("response")
+        if not isinstance(raw_response, str) or not raw_response.strip():
+            raise AgentGenerationError("The local model returned an empty response.")
+
+        try:
+            decoded = json.loads(raw_response)
+            draft = AgentDraft.model_validate(decoded)
+        except json.JSONDecodeError as exc:
+            done_reason = payload.get("done_reason", "unknown")
+            eval_count = payload.get("eval_count", "unknown")
+            raise AgentGenerationError(
+                "The local model did not return valid JSON "
+                f"(done_reason={done_reason}, eval_count={eval_count}, output_chars={len(raw_response)})."
+            ) from exc
+        except (ValidationError, TypeError) as exc:
+            if isinstance(exc, ValidationError):
+                details = "; ".join(
+                    ".".join(str(part) for part in item["loc"]) + ": " + item["msg"]
+                    for item in exc.errors()
+                )
+            else:
+                details = type(exc).__name__
+            raise AgentGenerationError("Draft schema validation failed: " + details) from exc
 
     # Format RO-01 preferred_educational_option and perspective_summary with structured multi-society comparative breakdown (Head & Neck only)
     is_hn_case = any(
