@@ -481,7 +481,7 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         ldh = "normal"
 
     b2m: Literal["high", "intermediate", "low", "not_reported"] = "not_reported"
-    m_b2m_num = re.search(r"\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s*(?:is|=|:|of)?\s*(\d{1,2}(?:\.\d{1,2})?)\b", blob)
+    m_b2m_num = re.search(r"\b(?:beta[\s\-]?2[\s\-]?microglobulin|b2m)\s{0,3}(?:(?:is|=|:|of)\s{0,3})?(\d{1,2}(?:\.\d{1,2})?)\b", blob)
     if m_b2m_num:
         b2m_val = float(m_b2m_num.group(1))
         b2m = "high" if b2m_val >= 5.5 else ("intermediate" if b2m_val >= 3.5 else "low")
@@ -493,7 +493,7 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
         b2m = "low"
 
     alb: Literal["low", "normal", "not_reported"] = "not_reported"
-    m_alb_num = re.search(r"\balbumin\s*(?:is|=|:|of)?\s*(\d{1,2}(?:\.\d{1,2})?)\b", blob)
+    m_alb_num = re.search(r"\balbumin\s{0,3}(?:(?:is|=|:|of)\s{0,3})?(\d{1,2}(?:\.\d{1,2})?)\b", blob)
     if m_alb_num:
         alb = "normal" if float(m_alb_num.group(1)) >= 3.5 else "low"
     elif re.search(r"\b(?:low\s+albumin|hypoalbuminemia|albumin\s*<\s*3\.5)\b", blob):
