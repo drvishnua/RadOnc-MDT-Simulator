@@ -685,29 +685,43 @@ def extract_features_hybrid(
                 temperature=0.0,
                 timeout=timeout_s,
             )
+            if isinstance(raw_json, dict):
+                llm_payload = StagingFeaturePayload.model_validate(raw_json)
+            else:
+                llm_payload = StagingFeaturePayload.model_validate_json(str(raw_json))
         else:
-            import httpx
-            from app.config import settings
+            from app.services.llm.router import generate_structured_sync
+            from app.services.llm.settings_store import resolve_tier_route
 
-            resp = httpx.post(
-                f"{settings.ollama_base_url.rstrip('/')}/api/generate",
-                json={
-                    "model": settings.ollama_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "think": False,
-                    "format": StagingFeaturePayload.model_json_schema(),
-                    "options": {"temperature": 0.0, "num_predict": 600},
-                },
-                timeout=timeout_s,
-            )
-            resp.raise_for_status()
-            raw_json = resp.json().get("response", "")
+            if resolve_tier_route("staging_extractor").get("provider") != "ollama":
+                llm_payload, _ = generate_structured_sync(
+                    "staging_extractor",
+                    prompt,
+                    StagingFeaturePayload,
+                    temperature=0.0,
+                    num_predict=600,
+                    timeout_s=timeout_s,
+                    phi_scan_text=combined_text,
+                )
+            else:
+                import httpx
+                from app.config import settings
 
-        if isinstance(raw_json, dict):
-            llm_payload = StagingFeaturePayload.model_validate(raw_json)
-        else:
-            llm_payload = StagingFeaturePayload.model_validate_json(str(raw_json))
+                resp = httpx.post(
+                    f"{settings.ollama_base_url.rstrip('/')}/api/generate",
+                    json={
+                        "model": settings.ollama_model,
+                        "prompt": prompt,
+                        "stream": False,
+                        "think": False,
+                        "format": StagingFeaturePayload.model_json_schema(),
+                        "options": {"temperature": 0.0, "num_predict": 600},
+                    },
+                    timeout=timeout_s,
+                )
+                resp.raise_for_status()
+                raw_json = resp.json().get("response", "")
+                llm_payload = StagingFeaturePayload.model_validate_json(str(raw_json))
 
         verified = _cross_verify_against_negations(llm_payload, det_payload, combined_text)
         return verified, "hybrid_llm_verified"

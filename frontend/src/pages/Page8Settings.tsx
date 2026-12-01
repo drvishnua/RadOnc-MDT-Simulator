@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import ConfirmDialog from "../components/vmdt/ConfirmDialog.js";
+import LlmRoutingPanel from "../components/LlmRoutingPanel.js";
 import {
   RESOURCE_CATALOG,
   type ThemeMode,
@@ -460,6 +461,8 @@ export const Page8Settings: React.FC<Page8SettingsProps> = ({
                 />
               </div>
             </div>
+
+            <LlmRoutingPanel availableOllamaModels={availableModels} />
           </div>
 
           {/* 4. Voice & Exports */}

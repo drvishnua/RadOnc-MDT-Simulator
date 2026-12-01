@@ -206,9 +206,10 @@ export function App() {
       .then(([agentsRes, runtimeRes, activeRunRes]) => {
         if (!active) return;
         const rawAgents = (agentsRes as { agents?: Agent[] } | null)?.agents ?? [];
-        const runtime = runtimeRes as Runtime | null;
-        if (runtime?.models?.length) {
-          setAvailableModels(runtime.models);
+        const runtimeWrapper = runtimeRes as (Runtime & { ollama?: Runtime }) | null;
+        const discoveredModels = runtimeWrapper?.ollama?.models ?? runtimeWrapper?.models ?? [];
+        if (discoveredModels.length > 0) {
+          setAvailableModels(discoveredModels);
         }
         if (rawAgents.length > 0) {
           const mapped = mapBackendAgentsToVmdtConfigs(

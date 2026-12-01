@@ -31,6 +31,7 @@ from app.services.case_integrity import (
     is_empty_challenge_placeholder as _is_empty_challenge_placeholder,
     redact_flagged_tnm_values,
 )
+from app.services.llm.settings_store import resolve_tier_route
 from app.services.mdt_chair_reconciler import (
     generate_chair_report as _generate_chair_report_impl,
     reconcile_chair_report_draft,
@@ -98,6 +99,19 @@ async def generate_chair_report(
     round3_views: list[dict],
     max_tokens: int = 1600,
 ) -> FinalMDTReport:
+    if resolve_tier_route("mdt_chair").get("provider") != "ollama":
+        async def _chair_structured(prompt: str, schema_type: type, req_max_tokens: int):
+            return await _generate_structured(
+                prompt,
+                schema_type,
+                req_max_tokens,
+                tier="mdt_chair",
+                phi_scan_text=case.case_summary,
+            )
+        gen_fn = _chair_structured
+    else:
+        gen_fn = _generate_structured
+
     return await _generate_chair_report_impl(
         run_id,
         case,
@@ -105,7 +119,7 @@ async def generate_chair_report(
         round2_views,
         round3_views,
         max_tokens=max_tokens,
-        generate_structured_fn=_generate_structured,
+        generate_structured_fn=gen_fn,
     )
 
 
