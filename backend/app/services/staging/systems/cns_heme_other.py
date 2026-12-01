@@ -1,5 +1,6 @@
 """CNS (WHO 2021), Lymphoma (Lugano), Multiple Myeloma (R-ISS), Melanoma, Sarcoma, and Thyroid Staging."""
 from __future__ import annotations
+import re
 
 from app.schemas import SyntheticCase
 from app.services.staging.feature_extractor import StagingFeaturePayload, collect_case_text
@@ -47,7 +48,7 @@ def stage_cns_heme_other(case: SyntheticCase, features: StagingFeaturePayload, s
     if subsite_key == "lymphoma":
         if any(k in combined for k in ("stage iv", "extranodal", "bone marrow", "liver involvement", "diffuse")):
             stage = "Stage IV"
-        elif "both sides of the diaphragm" in combined or "stage iii" in combined:
+        elif "both sides of the diaphragm" in combined or "both sides of diaphragm" in combined or "stage iii" in combined:
             stage = "Stage III"
         elif "two or more" in combined or "stage ii" in combined:
             stage = "Stage II"
@@ -111,6 +112,74 @@ def stage_cns_heme_other(case: SyntheticCase, features: StagingFeaturePayload, s
             label=f"c{t} {n} {m} ({sg}, age {age})",
             rule_citation="AJCC 8th Ed. Thyroid (Age cutoff 55 yrs)",
             findings_used=[f"Age {age}", f"Thyroid {sg}"],
+        )
+
+    if subsite_key == "merkel_cell":
+        sz = features.tumor_size_cm or 2.0
+        invades_deep = bool(re.search(r"(?:invad|infiltrat)[a-z]{0,5}\s+(?:fascia|muscle|cartilage|bone)", combined))
+        t = "T4" if invades_deep else ("T3" if sz > 5.0 else ("T2" if sz > 2.0 else "T1"))
+        n = "N1" if features.nodal_positive is True else ("N0" if features.nodal_positive is False else "NX")
+        m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
+        sg = "Stage IV" if m == "M1" else ("Stage III" if n == "N1" else ("Stage IIB" if t == "T4" else ("Stage IIA" if t in ("T2", "T3") else "Stage I")))
+        return SiteStagingResult(
+            status="mapped",
+            site_key="merkel_cell",
+            applicable_system="AJCC 8th Edition Merkel Cell Carcinoma",
+            t=t,
+            n=n,
+            m=m,
+            stage_group=sg,
+            label=f"{t} {n} {m} -> {sg}",
+            rule_citation="AJCC 8th Edition Merkel Cell Carcinoma",
+            findings_used=[f"Tumor size: {sz} cm", f"Deep invasion: {invades_deep}", f"Nodal positive: {features.nodal_positive}"],
+        )
+
+    if subsite_key == "uveal_melanoma":
+        m_lbd = re.search(r"(?:basal\s+diameter|lbd)[^0-9]{0,20}(\d{1,3}(?:\.\d{1,2})?)\s*mm", combined)
+        m_thk = re.search(r"(?:thickness|height|apical\s+height)[^0-9]{0,20}(\d{1,3}(?:\.\d{1,2})?)\s*mm", combined)
+        lbd_mm = float(m_lbd.group(1)) if m_lbd else ((features.tumor_size_cm * 10.0) if features.tumor_size_cm else 10.0)
+        thick_mm = float(m_thk.group(1)) if m_thk else 4.0
+        if thick_mm > 15.0 or lbd_mm > 18.0 or (thick_mm > 12.0 and lbd_mm > 15.0):
+            base_t = "T4"
+        elif thick_mm > 9.0 or (thick_mm > 6.0 and lbd_mm > 12.0) or (thick_mm > 3.0 and lbd_mm > 15.0):
+            base_t = "T3"
+        elif thick_mm > 6.0 or (thick_mm > 3.0 and lbd_mm > 9.0) or lbd_mm > 12.0:
+            base_t = "T2"
+        else:
+            base_t = "T1"
+        has_ciliary = "ciliary body" in combined and not re.search(r"\b(?:no|without)\s+ciliary\s+body\b", combined)
+        has_extraocular = (
+            ("extraocular" in combined or "extrascleral" in combined)
+            and not re.search(r"\b(?:no|without)\s+(?:ciliary\s+body\s+(?:or|and)\s+)?(?:extraocular|extrascleral)\b", combined)
+        )
+        t = f"{base_t}d" if has_extraocular else (f"{base_t}b" if has_ciliary else f"{base_t}a")
+        n = "N1" if features.nodal_positive is True else "N0"
+        m = "M1" if features.distant_metastasis is True else "M0"
+        if m == "M1" or n == "N1":
+            sg = "Stage IV"
+        elif base_t == "T4" and has_extraocular:
+            sg = "Stage IIIC"
+        elif base_t == "T4" and has_ciliary:
+            sg = "Stage IIIB"
+        elif base_t == "T4" or (base_t == "T3" and (has_ciliary or has_extraocular)):
+            sg = "Stage IIIA"
+        elif base_t == "T3" or (base_t == "T2" and (has_ciliary or has_extraocular)):
+            sg = "Stage IIB"
+        elif base_t == "T2" or (base_t == "T1" and (has_ciliary or has_extraocular)):
+            sg = "Stage IIA"
+        else:
+            sg = "Stage I"
+        return SiteStagingResult(
+            status="mapped",
+            site_key="uveal_melanoma",
+            applicable_system="AJCC 8th Edition Uveal Melanoma",
+            t=t,
+            n=n,
+            m=m,
+            stage_group=sg,
+            label=f"{t} {n} {m} -> {sg}",
+            rule_citation="AJCC 8th Edition Uveal Melanoma",
+            findings_used=[f"LBD: {lbd_mm} mm, Thickness: {thick_mm} mm", f"Ciliary body: {has_ciliary}, Extraocular: {has_extraocular}"],
         )
 
     # Melanoma / Soft-Tissue Sarcoma

@@ -17,7 +17,13 @@ def audit_mandatory_workup(
     """Return structured per-site staging workup checklist (present / missing_mandatory / missing_recommended)."""
     _, _, _, _, combined = collect_case_text(case)
     w = features.workup_completed
-    has_pet_ct = bool(w.get("pet_ct") or any(k in combined for k in ("fdg-avid", "fdg avid", "suvmax")))
+    has_pet_ct = bool(
+        w.get("pet_ct")
+        or any(
+            k in combined
+            for k in ("pet-ct", "fdg pet", "pet/ct", "pet-avid", "fdg-avid", "fdg avid", "suvmax", "positron emission tomography")
+        )
+    )
     b = features.biomarkers
     audit: list[dict[str, str]] = []
 
@@ -127,12 +133,16 @@ def audit_mandatory_workup(
             )
         )
     elif site_key == "endometrium":
+        has_mol = (
+            b.pole_mut != "not_reported"
+            or b.mmr_status != "not_reported"
+            or b.p53_abn != "not_reported"
+            or any(k in combined for k in ("mmrd", "dmmr", "pmmr", "p53abn", "p53", "polemut"))
+        )
         audit.append(
             _item(
                 "Molecular Profile (POLE / MMR / p53)",
-                "present"
-                if (b.pole_mut != "not_reported" or b.mmr_status != "not_reported" or b.p53_abn != "not_reported")
-                else "missing_mandatory",
+                "present" if has_mol else "missing_mandatory",
                 "Required for FIGO 2023 molecular up/down-staging (POLEmut, p53abn, MMRd).",
             )
         )
@@ -168,13 +178,13 @@ def audit_mandatory_workup(
     elif site_key == "myeloma":
         missing = [
             lbl
-            for lbl, val in (
-                ("LDH", b.ldh),
-                ("Beta-2 Microglobulin", b.beta2_microglobulin),
-                ("Albumin", b.albumin),
-                ("High-Risk FISH", b.high_risk_fish),
+            for lbl, val, present_in_text in (
+                ("LDH", b.ldh, "ldh" in combined or "lactate dehydrogenase" in combined),
+                ("Beta-2 Microglobulin", b.beta2_microglobulin, "b2m" in combined or "beta-2 microglobulin" in combined),
+                ("Albumin", b.albumin, "albumin" in combined),
+                ("High-Risk FISH", b.high_risk_fish, "fish" in combined),
             )
-            if val == "not_reported"
+            if val == "not_reported" and not present_in_text
         ]
         audit.append(
             _item(
@@ -184,5 +194,59 @@ def audit_mandatory_workup(
                 + (f" (missing: {', '.join(missing)})." if missing else "."),
             )
         )
+
+    elif site_key == "thymic":
+        has_chest = bool(w.get("ct_chest") or w.get("cect") or any(k in combined for k in ("chest ct", "ct chest", "contrast-enhanced ct", "contrast-enhanced computed tomography", "cect")))
+        audit.append(_item("Contrast-Enhanced Chest CT", "present" if has_chest else "missing_mandatory", "Mandatory for thymic tumor local invasion (Masaoka-Koga / AJCC 8th-9th)."))
+        audit.append(_item("Anti-AChR Antibody / Myasthenia Screening", "present" if ("achr" in combined or "myasthenia" in combined) else "missing_recommended", "Recommended paraneoplastic evaluation prior to thymectomy/RT."))
+    elif site_key == "mesothelioma":
+        has_chest = bool(w.get("ct_chest") or w.get("cect") or any(k in combined for k in ("chest ct", "ct chest", "contrast-enhanced ct", "contrast-enhanced computed tomography", "cect")))
+        audit.append(_item("Contrast-Enhanced Chest CT", "present" if has_chest else "missing_mandatory", "Mandatory for pleural thickening, fissure/mediastinal invasion, and nodal staging."))
+        audit.append(_item("Thoracoscopic Pleural Biopsy / Subtype", "present" if any(k in combined for k in ("biopsy", "thoracoscopy", "epithelioid", "sarcomatoid", "biphasic")) else "missing_mandatory", "Histologic subtype (epithelioid vs. sarcomatoid) is critical for prognosis and resectability."))
+    elif site_key == "penile":
+        has_nodal_img = bool(w.get("ultrasound") or w.get("pelvic_mri") or w.get("cect") or "inguinal" in combined or "contrast-enhanced ct" in combined)
+        audit.append(_item("Inguinal / Pelvic Nodal Assessment", "present" if has_nodal_img else "missing_mandatory", "Mandatory for penile cN1-cN3 / pN1-pN3 stratification."))
+    elif site_key == "adrenocortical":
+        has_hormonal = any(k in combined for k in ("cortisol", "hormon", "functional", "dheas", "aldosterone", "metanephrine"))
+        has_ct = bool(w.get("ct_chest") or w.get("cect") or any(k in combined for k in ("ct abdomen", "chest/abdomen", "contrast-enhanced ct", "contrast-enhanced computed tomography", "cect")))
+        audit.append(_item("Adrenal Hormonal Workup", "present" if has_hormonal else "missing_mandatory", "Mandatory to assess Cushing/androgen excess and perioperative steroid need."))
+        audit.append(_item("Contrast-Enhanced Chest/Abdomen CT", "present" if has_ct else "missing_mandatory", "Mandatory for ENSAT Stage I-IV / distant metastasis evaluation."))
+    elif site_key == "vagina":
+        audit.append(_item("Pelvic MRI & EUA", "present" if bool(w.get("pelvic_mri")) else "missing_mandatory", "Mandatory for paravaginal/parametrial/pelvic wall extent (FIGO II-III)."))
+        audit.append(_item("FDG PET-CT", "present" if has_pet_ct else "missing_mandatory", "Mandatory for pelvic/inguinal nodal and distant metastasis evaluation."))
+    elif site_key == "gtn":
+        has_hcg = "hcg" in combined or "bhcg" in combined or "beta-hcg" in combined
+        has_us = bool(w.get("ultrasound") or "doppler" in combined)
+        has_cx = bool(w.get("ct_chest") or any(k in combined for k in ("chest ct", "ct chest", "chest x-ray", "cxr")))
+        audit.append(_item("Serum Beta-hCG & Pelvic Doppler Ultrasound", "present" if (has_hcg and has_us) else "missing_mandatory", "Mandatory for WHO Prognostic Risk Score and uterine/pelvic disease assessment."))
+        audit.append(_item("Chest Imaging (CXR / Chest CT)", "present" if has_cx else "missing_mandatory", "Mandatory for FIGO Stage III pulmonary metastasis screening."))
+    elif site_key == "appendix":
+        has_abd = bool(w.get("cect") or any(k in combined for k in ("cect", "contrast-enhanced ct", "contrast-enhanced computed tomography", "ct abdomen", "abdomen/pelvis", "peritoneal", "pci")))
+        audit.append(_item("Contrast-Enhanced CT Abdomen/Pelvis & Peritoneal Assessment", "present" if has_abd else "missing_mandatory", "Mandatory for mucinous/peritoneal spread (M1a/M1b) and grade."))
+    elif site_key == "merkel_cell":
+        has_nodal = bool(w.get("ultrasound") or has_pet_ct or "sentinel" in combined or "slnb" in combined)
+        audit.append(_item("Sentinel Lymph Node Biopsy / Nodal Ultrasound & PET-CT", "present" if has_nodal else "missing_mandatory", "Mandatory for occult regional nodal staging (N1a vs. N1b) and distant disease."))
+    elif site_key == "uveal_melanoma":
+        has_eye_us = bool(w.get("ultrasound") or "b-scan" in combined or "ubm" in combined)
+        has_liver = bool("liver" in combined or has_pet_ct or "mri abdomen" in combined)
+        audit.append(_item("Ocular Ultrasound (B-scan/UBM)", "present" if has_eye_us else "missing_mandatory", "Mandatory for AJCC 8th apical thickness and largest basal diameter measurement."))
+        audit.append(_item("Hepatic Metastasis Surveillance", "present" if has_liver else "missing_mandatory", "Mandatory baseline liver imaging (MRI/US/PET) for uveal melanoma."))
+    elif site_key == "wilms":
+        has_abd = bool(w.get("ultrasound") or w.get("cect") or any(k in combined for k in ("abdominal us", "abdominal ultrasound", "usg abdomen", "ct abdomen", "contrast-enhanced ct")))
+        has_chest = bool(w.get("ct_chest") or "chest ct" in combined or "ct chest" in combined)
+        audit.append(_item("Abdominal Ultrasound / CT & Chest CT", "present" if (has_abd and has_chest) else "missing_mandatory", "Mandatory for bilateral disease (Stage V), IVC thrombus, and pulmonary metastases (Stage IV)."))
+    elif site_key == "neuroblastoma":
+        has_mibg = bool(w.get("mibg") or "mibg" in combined)
+        has_bm = "bone marrow" in combined
+        audit.append(_item("I-123 MIBG Scan & Bone Marrow Biopsy", "present" if (has_mibg and has_bm) else "missing_mandatory", "Mandatory for INRGSS L1/L2 vs. M/MS staging."))
+    elif site_key == "medulloblastoma":
+        has_brain = bool(w.get("mri_brain") or "mri brain" in combined or "craniospinal mri" in combined)
+        has_spine = bool(w.get("mri_spine") or "mri spine" in combined or "craniospinal" in combined or ("mri" in combined and "spine" in combined))
+        has_csf = bool(w.get("csf_cytology") or "csf" in combined)
+        audit.append(_item("Craniospinal MRI (Brain + Spine) & CSF Cytology", "present" if (has_brain and has_spine and has_csf) else "missing_mandatory", "Mandatory for Chang M0-M4 staging and Average vs. High Risk stratification."))
+    elif site_key == "rhabdomyosarcoma":
+        has_local = bool("mri" in combined or w.get("cect") or "contrast-enhanced ct" in combined or "ct " in combined)
+        has_chest = bool(w.get("ct_chest") or "chest ct" in combined or "ct chest" in combined)
+        audit.append(_item("Primary Site MRI/CT & Chest CT", "present" if (has_local and has_chest) else "missing_mandatory", "Mandatory for COG TNM Stage 1-4 and IRS Clinical Group I-IV assignment."))
 
     return audit

@@ -154,6 +154,81 @@ def stage_gu(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: 
             findings_used=[f"Renal mass {sz} cm"],
         )
 
+    if subsite_key == "penile":
+        if any(k in combined for k in ("prostate", "pubic bone", "scrotum", "adjacent structure")):
+            t = "T4"
+        elif "corpus cavernosum" in combined or "cavernosa" in combined:
+            t = "T3"
+        elif ("corpus spongiosum" in combined and not any(k in combined for k in ("without corpus spongiosum", "no corpus spongiosum"))) or ("urethra" in combined and not any(k in combined for k in ("without urethra", "no urethra"))):
+            t = "T2"
+        elif "subepithelial" in combined and any(k in combined for k in ("lvi", "lymphovascular", "grade 3", "g3")):
+            t = "T1b"
+        elif "cis" in combined or "in situ" in combined or "pein" in combined:
+            t = "Tis"
+        else:
+            t = "T1a"
+
+        if features.nodal_positive is True:
+            if "pelvic" in combined or "extranodal" in combined or features.extranodal_extension is True:
+                n = "N3"
+            elif (features.nodal_count or 1) >= 2 or features.nodal_laterality == "bilateral":
+                n = "N2"
+            else:
+                n = "N1"
+        elif features.nodal_positive is False:
+            n = "N0"
+        else:
+            n = "NX"
+
+        m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
+        if m == "M1" or t == "T4" or n == "N3":
+            sg = "Stage IV"
+        elif n == "N2":
+            sg = "Stage IIIB"
+        elif n == "N1":
+            sg = "Stage IIIA"
+        elif t == "T3":
+            sg = "Stage IIB"
+        elif t == "T2":
+            sg = "Stage IIA"
+        elif t == "Tis":
+            sg = "Stage 0is"
+        else:
+            sg = "Stage I"
+
+        return SiteStagingResult(
+            status="mapped",
+            site_key="penile",
+            applicable_system="AJCC 8th Edition Penile Carcinoma",
+            t=t, n=n, m=m, stage_group=sg,
+            label=f"c{t} {n} {m} ({sg})",
+            rule_citation="AJCC 8th Edition Penile Carcinoma",
+            findings_used=[f"Penile {t} {n} {m}"],
+        )
+
+    if subsite_key == "adrenocortical":
+        sz = features.tumor_size_cm or 4.0
+        if any(k in combined for k in ("adjacent organ", "renal vein", "ivc", "venous thrombus", "liver", "pancreas")):
+            t = "T4"
+        elif any(k in combined for k in ("local infiltration", "periadrenal fat", "retroperitoneal fat")):
+            t = "T3"
+        elif sz > 5.0:
+            t = "T2"
+        else:
+            t = "T1"
+        n = "N1" if features.nodal_positive is True else ("N0" if features.nodal_positive is False else "NX")
+        m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
+        sg = "Stage IV" if m == "M1" else ("Stage III" if (t in ("T3", "T4") or n == "N1") else ("Stage II" if t == "T2" else "Stage I"))
+        return SiteStagingResult(
+            status="mapped",
+            site_key="adrenocortical",
+            applicable_system="ENSAT / AJCC 8th Edition Adrenocortical Carcinoma",
+            t=t, n=n, m=m, stage_group=sg,
+            label=f"c{t} {n} {m} ({sg})",
+            rule_citation="ENSAT / AJCC 8th Edition Adrenocortical Carcinoma",
+            findings_used=[f"Adrenocortical {sz} cm {t} {n} {m}"],
+        )
+
     # Testis (TNMS)
     t = "pT2" if "lymphovascular" in combined or "tunica vaginalis" in combined else "pT1"
     n = "N1" if features.nodal_positive is True else ("N0" if features.nodal_positive is False else "NX")

@@ -116,3 +116,133 @@ def stage_thoracic(case: SyntheticCase, features: StagingFeaturePayload, is_sclc
         clinical_risk_group=risk_dict,
         findings_used=findings,
     )
+
+
+def stage_thymic(case: SyntheticCase, features: StagingFeaturePayload) -> SiteStagingResult:
+    """AJCC 8th/9th Thymoma / Thymic Carcinoma TNM + Modified Masaoka-Koga Staging."""
+    _, _, _, _, combined = collect_case_text(case)
+    findings: list[str] = []
+
+    if any(k in combined for k in ("aorta", "arch vessel", "myocardium", "trachea", "esophagus")):
+        t = "T4"
+    elif any(k in combined for k in ("lung", "brachiocephalic vein", "svc", "superior vena cava", "chest wall", "phrenic nerve")):
+        t = "T3"
+    elif "pericardium" in combined or "pericardial invasion" in combined:
+        t = "T2"
+    elif "mediastinal pleura" in combined:
+        t = "T1b"
+    else:
+        t = "T1a"
+    findings.append(f"Thymic {t}")
+
+    if features.nodal_positive is True:
+        n = "N2" if any(k in combined for k in ("deep intrathoracic", "cervical", "supraclavicular")) else "N1"
+    elif features.nodal_positive is False:
+        n = "N0"
+    else:
+        n = "NX"
+
+    if features.distant_metastasis is True:
+        m = "M1b" if any(k in combined for k in ("pulmonary nodule", "distant", "liver", "bone", "brain")) else "M1a"
+    elif "pleural nodule" in combined or "pericardial nodule" in combined:
+        m = "M1a"
+    elif features.distant_metastasis is False:
+        m = "M0"
+    else:
+        m = "MX"
+
+    if m == "M1b":
+        sg = "Stage IVB"
+    elif m == "M1a" or n == "N2":
+        sg = "Stage IVA"
+    elif t == "T4" or n == "N1":
+        sg = "Stage IIIB"
+    elif t == "T3":
+        sg = "Stage IIIA"
+    elif t == "T2":
+        sg = "Stage II"
+    else:
+        sg = "Stage I"
+
+    if m == "M1b" or n in ("N1", "N2"):
+        mk = "Stage IVB"
+    elif m == "M1a":
+        mk = "Stage IVA"
+    elif t in ("T2", "T3", "T4"):
+        mk = "Stage III"
+    elif "macroscopic capsular" in combined or t == "T1b":
+        mk = "Stage IIB"
+    elif "microscopic capsular" in combined:
+        mk = "Stage IIA"
+    else:
+        mk = "Stage I"
+
+    return SiteStagingResult(
+        status="mapped",
+        site_key="thymic",
+        applicable_system="AJCC 8th/9th Edition Thymic + Modified Masaoka-Koga",
+        t=t,
+        n=n,
+        m=m,
+        stage_group=sg,
+        label=f"c{t} {n} {m} ({sg}; Masaoka-Koga {mk})",
+        rule_citation="AJCC 8th/9th Edition Thymic & Modified Masaoka-Koga",
+        prognostic_stage={
+            "system": "Modified Masaoka-Koga Staging",
+            "stage_group": mk,
+            "label": f"Masaoka-Koga {mk}",
+            "factors_used": [f"T={t}", f"N={n}", f"M={m}"],
+            "rule_citation": "Modified Masaoka-Koga (Koga et al., Cancer 1994)",
+        },
+        findings_used=findings,
+    )
+
+
+def stage_mesothelioma(case: SyntheticCase, features: StagingFeaturePayload) -> SiteStagingResult:
+    """AJCC 8th Edition Pleural Mesothelioma Staging."""
+    _, _, _, _, combined = collect_case_text(case)
+    if ("chest wall" in combined and "diffuse" in combined) or any(k in combined for k in ("mediastinal organ", "spine", "transmural pericardium")):
+        t = "T4"
+    elif any(k in combined for k in ("endothoracic fascia", "mediastinal fat", "pericardium", "solitary chest wall")):
+        t = "T3"
+    elif any(k in combined for k in ("diaphragm", "lung parenchyma", "confluent")):
+        t = "T2"
+    else:
+        t = "T1"
+
+    if features.nodal_positive is True:
+        n = "N2" if ("contralateral" in combined or "supraclavicular" in combined) else "N1"
+    elif features.nodal_positive is False:
+        n = "N0"
+    else:
+        n = "NX"
+
+    m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
+
+    if m == "M1":
+        sg = "Stage IV"
+    elif t == "T4" or n == "N2":
+        sg = "Stage IIIB"
+    elif t == "T3" and n == "N1":
+        sg = "Stage IIIA"
+    elif t == "T3" and n == "N0":
+        sg = "Stage IB"
+    elif t in ("T1", "T2") and n == "N1":
+        sg = "Stage II"
+    elif t == "T2" and n == "N0":
+        sg = "Stage IB"
+    else:
+        sg = "Stage IA"
+
+    return SiteStagingResult(
+        status="mapped",
+        site_key="mesothelioma",
+        applicable_system="AJCC 8th Edition Pleural Mesothelioma",
+        t=t,
+        n=n,
+        m=m,
+        stage_group=sg,
+        label=f"c{t} {n} {m} ({sg})",
+        rule_citation="AJCC 8th Edition Pleural Mesothelioma",
+        findings_used=[f"Pleural mesothelioma {t} {n} {m}"],
+    )

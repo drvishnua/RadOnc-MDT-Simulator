@@ -623,12 +623,12 @@ def generate_benchmark_cases() -> list[BenchmarkCase]:
 
     for site_gyn, d1, d2, d3 in [
         ("Vulva", "2.5 cm vulvar SCC, no regional lymphadenopathy, M0.", "3.2 cm vulvar SCC with 1 positive inguinal lymph node, M0.", "4.0 cm vulvar SCC with distant metastases (M1)."),
-        ("Vagina", "2.8 cm vaginal SCC, no regional lymphadenopathy, M0.", "3.5 cm vaginal SCC with 1 positive pelvic lymph node, M0.", "4.2 cm vaginal SCC with lung metastases (M1)."),
+        ("Vagina", "2.8 cm vaginal SCC, no regional lymphadenopathy, M0. Pelvic MRI and PET-CT done.", "3.5 cm vaginal SCC with 1 positive pelvic lymph node, M0. Pelvic MRI and PET-CT done.", "4.2 cm vaginal SCC with lung metastases (M1). Pelvic MRI and PET-CT done."),
         ("Ovary", "High-grade serous ovarian carcinoma confined to ovary, no regional lymphadenopathy, M0.", "High-grade serous ovarian carcinoma with pelvic nodal metastasis, M0.", "High-grade serous ovarian carcinoma with liver parenchymal metastasis (M1)."),
     ]:
         add(site_gyn, f"{site_gyn} I", "standard", "c", d1, exp_stage="FIGO Stage I")
         add(site_gyn, f"{site_gyn} III", "standard", "c", d2, exp_stage="FIGO Stage III")
-        add(site_gyn, f"{site_gyn} IV", "standard", "c", d3, exp_stage="FIGO Stage IV")
+        add(site_gyn, f"{site_gyn} IV", "standard", "c", d3, exp_stage="FIGO Stage IVB" if site_gyn == "Vagina" else "FIGO Stage IV")
 
     # 7. CNS / HEME / OTHER (CNS 12 + Lymphoma 12 + Myeloma 12 + Thyroid 12 + Sarcoma 8 + Melanoma 8 = 64 cases)
     for hist, desc, exp_sg in [
@@ -689,13 +689,12 @@ def generate_benchmark_cases() -> list[BenchmarkCase]:
     ]:
         add("Cutaneous Melanoma", f"Melanoma {sz}cm {exp_sg}", "standard", "c", f"{sz} cm cutaneous melanoma with {n_desc}, {m_desc}.", histology="Cutaneous melanoma", exp_stage=exp_sg)
 
-    # 8. UNMAPPED / RARE SITES (12 distinct cases)
+    # 8. UNMAPPED / RARE SITES (5 truly unmapped cases)
     for site, desc in [
         ("Mesothelioma of Tunica Vaginalis", "3.0 cm paratesticular tunica vaginalis mesothelioma with no distant metastases."),
         ("Primary Cardiac Angiosarcoma", "4.2 cm right atrial primary cardiac angiosarcoma with pericardial effusion."),
         ("Esthesioneuroblastoma", "Kadish C olfactory neuroblastoma extending through cribriform plate."),
         ("Chordoma of Clivus", "3.5 cm clival chordoma abutting brainstem without distant metastases."),
-        ("Primary Thymic Carcinoma", "5.2 cm anterior mediastinal thymic squamous carcinoma (Masaoka-Koga III)."),
         ("Desmoid Fibromatosis", "6.0 cm intra-abdominal desmoid tumor without metastatic potential."),
     ]:
         add(site, "Rare Site", "unmapped", "none", desc, exp_status="unmapped", exp_stage=None)
@@ -832,12 +831,119 @@ def generate_benchmark_cases() -> list[BenchmarkCase]:
             exp_prefix_status="warning",
         )
 
-    # Ensure 100% unique case summaries and >= 1,000 cases
+    # 10. ABBREVIATION TRAP CASES (26 distinct Indian RadOnc shorthand cases)
+    abbr_cases = [
+        ("Breast", "IDC", "c", "AbbrevTrap #1: Rt. breast 1.8 cm IDC, ER+, PR+, HER2-, Grade 1, HPE confirmed, no axillary LN, M0. PET-CT done.", "Stage IA"),
+        ("Breast", "IDC", "p", "AbbrevTrap #2: s/p MRM for Lt. breast 3.2 cm IDC, ER+, PR+, HER2-, Grade 2, 2 positive axillary LN, M0.", "Stage IIB"),
+        ("Breast", "IDC", "p", "AbbrevTrap #3: s/p BCS for Rt. breast 1.5 cm IDC, ER-, PR-, HER2+, Grade 3, SLNB negative (N0), M0.", "Stage IA"),
+        ("Lung (NSCLC)", "Adenocarcinoma", "c", "AbbrevTrap #4: CECT thorax shows 2.8 cm Rt. lung adenocarcinoma, no mediastinal LN, M0. PET-CT and brain MRI done.", "Stage IA3"),
+        ("Lung (NSCLC)", "Adenocarcinoma", "c", "AbbrevTrap #5: Lt. lung 4.5 cm NSCLC with solitary ring-enhancing BM planned for SRS, N0. PET-CT and brain MRI done.", "Stage IVA"),
+        ("Lung (NSCLC)", "Squamous", "c", "AbbrevTrap #6: Rt. lung 6.2 cm squamous NSCLC invading chest wall, ipsilateral hilar LN+, no distant mets (M0). PET-CT and brain MRI done.", "Stage IIIA"),
+        ("Cervix", "SCC", "c", "AbbrevTrap #7: Biopsy shows SCC cervix, 3.5 cm, confined to cervix, CEMRI pelvis shows no parametrial invasion or LN, PET-CT M0.", "Stage IB2"),
+        ("Cervix", "SCC", "c", "AbbrevTrap #8: Cervix SCC with parametrial invasion and PET-avid para-aortic lymphadenopathy, M0. CEMRI pelvis and PET-CT done.", "Stage IIIC2"),
+        ("Rectum", "Adenocarcinoma", "p", "AbbrevTrap #9: s/p LAR for rectal adenocarcinoma invading muscularis propria, LVI+, PNI+, 0/16 LN, M0. Pelvic MRI done.", "Stage I"),
+        ("Rectum", "Adenocarcinoma", "p", "AbbrevTrap #10: s/p APR for low rectal adenocarcinoma, PR bleed history, invading perirectal fat, 2 positive perirectal LN, M0. Pelvic MRI done.", "Stage IIIB"),
+        ("Prostate", "Adenocarcinoma", "c", "AbbrevTrap #11: Prostate adenocarcinoma, PSA 7.2 ng/mL, Gleason 3+3=6 (GG1), cT1c, N0, M0.", "Stage I"),
+        ("Prostate", "Adenocarcinoma", "c", "AbbrevTrap #12: Prostate adenocarcinoma, PSA 28 ng/mL, Gleason 4+4=8 (GG4), CEMRI pelvis shows SVI+ and EPE+, N0, M0.", "Stage IIIB"),
+        ("Multiple Myeloma", "Plasma Cell", "c", "AbbrevTrap #13: BM aspirate shows 45% plasma cells, B2M 6.2 mg/L, albumin 3.0 g/dL, LDH elevated, t(4;14) FISH positive.", "R-ISS Stage III"),
+        ("Multiple Myeloma", "Plasma Cell", "c", "AbbrevTrap #14: BM biopsy shows 30% plasma cells, B2M 2.4 mg/L, albumin 4.1 g/dL, normal LDH, standard-risk FISH.", "R-ISS Stage I"),
+        ("Lymphoma", "DLBCL", "c", "AbbrevTrap #15: DLBCL stage II, cervical and mediastinal LN, B symptoms absent, bulky disease absent, PET-CT done.", "Stage IIA"),
+        ("Lymphoma", "Hodgkin", "c", "AbbrevTrap #16: Classic Hodgkin lymphoma with PET-avid cervical and abdominal LN on both sides of diaphragm, B symptoms present, non-bulky.", "Stage IIIB"),
+        ("Oral Cavity (Tongue)", "SCC", "p", "AbbrevTrap #17: s/p WLE Rt. lateral tongue, HPE shows 2.4 cm SCC, DOI 7 mm, ENE-, 0/22 LN, M0.", "Stage II"),
+        ("Oral Cavity (Buccal)", "SCC", "p", "AbbrevTrap #18: s/p WLE Lt. buccal mucosa, HPE shows 3.5 cm SCC, DOI 12 mm, PNI+, 1 ipsilateral LN with ENE+, M0.", "Stage IVB"),
+        ("Oropharynx (Tonsil)", "SCC", "c", "AbbrevTrap #19: Rt. tonsil p16-positive SCC, 3.0 cm, 2 ipsilateral cervical LN 4 cm, M0. PET-CT done.", "Stage I"),
+        ("Endometrium", "Endometrioid", "p", "AbbrevTrap #20: s/p TAH-BSO, HPE shows Grade 1 endometrioid carcinoma invading <50% myometrium, MMRd, N0, M0.", "Stage IA (MMRd)"),
+        ("Endometrium", "Serous", "p", "AbbrevTrap #21: s/p TAH-BSO, HPE shows p53abn serous endometrial carcinoma invading myometrium, N0, M0.", "Stage IICm_p53abn"),
+        ("Testis", "Seminoma", "p", "AbbrevTrap #22: Rt. orchidectomy HPE shows seminoma, AFP 4, bHCG 12, LDH normal, RPLN 2.5 cm, M0.", "Stage II"),
+        ("Kidney (RCC)", "Clear Cell", "p", "AbbrevTrap #23: Lt. radical nephrectomy, 5.5 cm clear cell RCC confined to kidney, N0, M0.", "Stage I"),
+        ("Bladder", "Urothelial", "c", "AbbrevTrap #24: TURBT HPE shows urothelial carcinoma invading muscularis propria, CECT abdomen/pelvis shows N0, M0.", "Stage II"),
+        ("Pancreas", "Adenocarcinoma", "c", "AbbrevTrap #25: 3.2 cm pancreatic head adenocarcinoma, CECT shows no celiac/SMA encasement, N0, M0.", "Stage IB"),
+        ("Esophagus", "SCC", "c", "AbbrevTrap #26: Mid-thoracic esophageal SCC invading adventitia, 4 cycles neo-CT planned, 2 regional LN+, M0. PET-CT done.", "Stage IIIB"),
+        ("Breast", "IDC", "c", "AbbrevTrap #27: Rt. breast 2.2 cm IDC, ER+, PR+, HER2-, Grade 2, HPE confirmed, no axillary LN, M0. PET-CT done.", "Stage IIA"),
+        ("Lung (NSCLC)", "Adenocarcinoma", "c", "AbbrevTrap #28: Lt. lung 3.4 cm adenocarcinoma, CECT thorax shows no mediastinal LN, M0. PET-CT and brain MRI done.", "Stage IB"),
+        ("Prostate", "Adenocarcinoma", "c", "AbbrevTrap #29: Prostate adenocarcinoma, PSA 14.5 ng/mL, Gleason 3+4=7 (GG2), cT2a, N0, M0.", "Stage IIB"),
+        ("Cervix", "SCC", "c", "AbbrevTrap #30: Biopsy shows SCC cervix, 4.5 cm, confined to cervix, CEMRI pelvis shows N0, PET-CT M0.", "Stage IB3"),
+    ]
+    for site, subsite, pref, desc, exp_sg in abbr_cases:
+        add(site, subsite, "abbreviation_trap", pref, desc, exp_stage=exp_sg)
+
+    # 11. 13 RARE SUBSITES (52 distinct cases, 4 per subsite)
+    rare_cases = [
+        # Thymic (4)
+        ("Thymic Carcinoma", "Thymus", "c", "RareThymic #1: 4.0 cm encapsulated thymoma without capsular invasion, N0, M0. CECT chest done.", "Stage I"),
+        ("Thymic Carcinoma", "Thymus", "c", "RareThymic #2: 5.2 cm anterior mediastinal thymic carcinoma invading pericardium, N0, M0. CECT chest done.", "Stage II"),
+        ("Thymic Carcinoma", "Thymus", "c", "RareThymic #3: 6.5 cm thymic carcinoma invading great vessels/aorta, N0, M0. CECT chest done.", "Stage IIIB"),
+        ("Thymic Carcinoma", "Thymus", "c", "RareThymic #4: 7.0 cm thymic carcinoma with pleural implants and distant lung metastases. CECT chest done.", "Stage IVB"),
+        # Pleural Mesothelioma (4)
+        ("Pleural Mesothelioma", "Pleura", "c", "RareMeso #1: Right epithelioid pleural mesothelioma limited to ipsilateral pleura, N0, M0. CECT chest and biopsy done.", "Stage IA"),
+        ("Pleural Mesothelioma", "Pleura", "c", "RareMeso #2: Left pleural mesothelioma invading pericardium and ipsilateral mediastinal LN+, M0. CECT chest and biopsy done.", "Stage IIIA"),
+        ("Pleural Mesothelioma", "Pleura", "c", "RareMeso #3: Right biphasic pleural mesothelioma with diffuse chest wall invasion, N0, M0. CECT chest and biopsy done.", "Stage IIIB"),
+        ("Pleural Mesothelioma", "Pleura", "c", "RareMeso #4: Left sarcomatoid pleural mesothelioma with contralateral lung metastases. CECT chest and biopsy done.", "Stage IV"),
+        # Penile (4)
+        ("Penile Cancer", "Penis", "c", "RarePenile #1: 2.0 cm penile SCC confined to glans without corpus spongiosum invasion, N0, M0. Inguinal ultrasound done.", "Stage I"),
+        ("Penile Cancer", "Penis", "c", "RarePenile #2: 3.0 cm penile SCC invading corpus spongiosum, N0, M0. Inguinal ultrasound done.", "Stage IIA"),
+        ("Penile Cancer", "Penis", "c", "RarePenile #3: 3.5 cm penile SCC invading corpus cavernosum, 2 positive inguinal LN, M0. Inguinal ultrasound done.", "Stage IIIB"),
+        ("Penile Cancer", "Penis", "c", "RarePenile #4: 4.5 cm penile SCC with bilateral inguinal LN and distant lung metastases. CECT chest/pelvis done.", "Stage IV"),
+        # Adrenocortical (4)
+        ("Adrenocortical Carcinoma", "Adrenal", "c", "RareACC #1: 4.0 cm adrenocortical carcinoma confined to adrenal, cortisol excess, N0, M0. CECT chest/abdomen done.", "Stage I"),
+        ("Adrenocortical Carcinoma", "Adrenal", "c", "RareACC #2: 7.5 cm adrenocortical carcinoma confined to adrenal, functional cortisol excess, N0, M0. CECT chest/abdomen done.", "Stage II"),
+        ("Adrenocortical Carcinoma", "Adrenal", "c", "RareACC #3: 8.5 cm adrenocortical carcinoma with renal vein invasion and regional LN+, M0. Hormonal workup and CECT chest/abdomen done.", "Stage III"),
+        ("Adrenocortical Carcinoma", "Adrenal", "c", "RareACC #4: 10.0 cm adrenocortical carcinoma with liver metastases, hormonal workup done. CECT chest/abdomen done.", "Stage IV"),
+        # Vagina (4)
+        ("Vagina", "Vagina", "c", "RareVagina #1: 2.0 cm vaginal SCC confined to vaginal wall, N0, M0. Pelvic MRI and PET-CT done.", "FIGO Stage I"),
+        ("Vagina", "Vagina", "c", "RareVagina #2: 3.2 cm vaginal SCC with paravaginal tissue extension, N0, M0. Pelvic MRI and PET-CT done.", "FIGO Stage II"),
+        ("Vagina", "Vagina", "c", "RareVagina #3: 4.5 cm vaginal SCC extending to pelvic sidewall, N0, M0. Pelvic MRI and PET-CT done.", "FIGO Stage III"),
+        ("Vagina", "Vagina", "c", "RareVagina #4: 5.0 cm vaginal SCC invading bladder mucosa, N0, M0. Pelvic MRI and PET-CT done.", "FIGO Stage IVA"),
+        # GTN (4)
+        ("Gestational Trophoblastic Neoplasia", "Uterus", "c", "RareGTN #1: Post-molar GTN confined to uterus, beta-hCG 3500, WHO score 3, pelvic Doppler US and CXR done.", "FIGO Stage I"),
+        ("Gestational Trophoblastic Neoplasia", "Uterus", "c", "RareGTN #2: Post-molar GTN extending to vagina, beta-hCG 8000, WHO score 5, pelvic Doppler US and CXR done.", "FIGO Stage II"),
+        ("Gestational Trophoblastic Neoplasia", "Uterus", "c", "RareGTN #3: Post-molar GTN with lung metastases on chest CT, beta-hCG 18000, WHO score 8, pelvic Doppler US done.", "FIGO Stage III"),
+        ("Gestational Trophoblastic Neoplasia", "Uterus", "c", "RareGTN #4: Choriocarcinoma with brain and liver metastases, beta-hCG 95000, WHO score 15, pelvic Doppler US and chest CT done.", "FIGO Stage IV"),
+        # Appendix (4)
+        ("Appendix", "Appendix", "p", "RareAppendix #1: Low-grade appendiceal mucinous neoplasm (LAMN) confined to appendix, N0, M0. CECT abdomen done.", "Stage 0"),
+        ("Appendix", "Appendix", "p", "RareAppendix #2: Appendiceal adenocarcinoma invading subserosa, N0, M0. CECT abdomen done.", "Stage IIA"),
+        ("Appendix", "Appendix", "p", "RareAppendix #3: Appendiceal adenocarcinoma perforating visceral peritoneum, 2 positive LN, M0. CECT abdomen done.", "Stage IIIB"),
+        ("Appendix", "Appendix", "p", "RareAppendix #4: Appendiceal mucinous adenocarcinoma with peritoneal carcinomatosis. CECT abdomen done.", "Stage IVB"),
+        # Merkel Cell (4)
+        ("Merkel Cell Carcinoma", "Skin", "c", "RareMerkel #1: 1.6 cm Merkel cell carcinoma on forearm, SLNB negative, M0. PET-CT done.", "Stage I"),
+        ("Merkel Cell Carcinoma", "Skin", "c", "RareMerkel #2: 3.4 cm Merkel cell carcinoma on cheek, SLNB negative, M0. PET-CT done.", "Stage IIA"),
+        ("Merkel Cell Carcinoma", "Skin", "c", "RareMerkel #3: 2.8 cm Merkel cell carcinoma on scalp invading fascia, N0, M0. PET-CT done.", "Stage IIB"),
+        ("Merkel Cell Carcinoma", "Skin", "c", "RareMerkel #4: 4.0 cm Merkel cell carcinoma on leg with inguinal LN+, M0. PET-CT done.", "Stage III"),
+        # Uveal Melanoma (4)
+        ("Uveal Melanoma", "Choroid", "c", "RareUveal #1: Choroidal uveal melanoma with basal diameter 10 mm and thickness 2.8 mm, no ciliary body or extraocular extension, M0. B-scan ultrasound and liver MRI done.", "Stage I"),
+        ("Uveal Melanoma", "Choroid", "c", "RareUveal #2: Choroidal uveal melanoma with basal diameter 14 mm and thickness 5.2 mm, no ciliary body or extraocular extension, M0. B-scan ultrasound and liver MRI done.", "Stage IIA"),
+        ("Uveal Melanoma", "Choroid", "c", "RareUveal #3: Choroidal uveal melanoma with basal diameter 16 mm and thickness 10.5 mm, no ciliary body or extraocular extension, M0. B-scan ultrasound and liver MRI done.", "Stage IIB"),
+        ("Uveal Melanoma", "Choroid", "c", "RareUveal #4: Ciliary body uveal melanoma with basal diameter 19 mm and thickness 16 mm, extraocular extension, M0. B-scan ultrasound and liver MRI done.", "Stage IIIC"),
+        # Wilms (4)
+        ("Wilms Tumor", "Kidney", "p", "RareWilms #1: 3-year-old with unilateral Wilms tumor limited to kidney, completely excised, N0, M0. Abdominal US and chest CT done.", "Stage I"),
+        ("Wilms Tumor", "Kidney", "p", "RareWilms #2: 4-year-old with Wilms tumor extending into renal sinus, completely excised, N0, M0. Abdominal US and chest CT done.", "Stage II"),
+        ("Wilms Tumor", "Kidney", "p", "RareWilms #3: 5-year-old with Wilms tumor with intraoperative tumor spill and positive hilar LN, M0. Abdominal US and chest CT done.", "Stage III"),
+        ("Wilms Tumor", "Kidney", "c", "RareWilms #4: 4-year-old with bilateral Wilms tumor, no distant metastases. Abdominal US and chest CT done.", "Stage V"),
+        # Neuroblastoma (4)
+        ("Neuroblastoma", "Adrenal", "c", "RareNB #1: 2-year-old with localized adrenal neuroblastoma, no IDRF, M0. MIBG and bone marrow biopsy done.", "Stage L1"),
+        ("Neuroblastoma", "Adrenal", "c", "RareNB #2: 3-year-old with retroperitoneal neuroblastoma encasing aorta (IDRF positive), M0. MIBG and bone marrow biopsy done.", "Stage L2"),
+        ("Neuroblastoma", "Adrenal", "c", "RareNB #3: 4-year-old with adrenal neuroblastoma and cortical bone metastases. MIBG and bone marrow biopsy done.", "Stage M"),
+        ("Neuroblastoma", "Adrenal", "c", "RareNB #4: 8-month-old infant with adrenal neuroblastoma and liver and skin metastases only, no bone metastases. MIBG and bone marrow biopsy done.", "Stage MS"),
+        # Medulloblastoma (4)
+        ("Medulloblastoma", "Posterior Fossa", "p", "RareMedullo #1: 8-year-old with posterior fossa medulloblastoma, GTR, negative CSF cytology, M0 on craniospinal MRI.", "Chang M0 (Average Risk)"),
+        ("Medulloblastoma", "Posterior Fossa", "p", "RareMedullo #2: 6-year-old with medulloblastoma, subtotal resection with > 1.5 cm2 residual, M0 on craniospinal MRI, negative CSF.", "Chang M0 (High Risk)"),
+        ("Medulloblastoma", "Posterior Fossa", "p", "RareMedullo #3: 9-year-old with medulloblastoma, positive CSF cytology (M1), craniospinal MRI without drop metastases.", "Chang M1 (High Risk)"),
+        ("Medulloblastoma", "Posterior Fossa", "p", "RareMedullo #4: 5-year-old with medulloblastoma and spinal drop metastases on MRI brain and spine, CSF done.", "Chang M3 (High Risk)"),
+        # Rhabdomyosarcoma (4)
+        ("Rhabdomyosarcoma", "Orbit", "p", "RareRMS #1: 6-year-old with 3.0 cm orbital embryonal rhabdomyosarcoma, complete resection, N0, M0. MRI orbit and chest CT done.", "Stage 1 / IRS Group I"),
+        ("Rhabdomyosarcoma", "Extremity", "p", "RareRMS #2: 10-year-old with 4.2 cm extremity embryonal rhabdomyosarcoma, microscopic residual (R1), N0, M0. MRI and chest CT done.", "Stage 2 / IRS Group II"),
+        ("Rhabdomyosarcoma", "Parameningeal", "c", "RareRMS #3: 7-year-old with 6.5 cm parameningeal alveolar rhabdomyosarcoma, biopsy only, N1, M0. MRI and chest CT done.", "Stage 3 / IRS Group III"),
+        ("Rhabdomyosarcoma", "Pelvis", "c", "RareRMS #4: 12-year-old with 8.0 cm pelvic alveolar rhabdomyosarcoma with bilateral lung metastases. MRI pelvis and chest CT done.", "Stage 4 / IRS Group IV"),
+    ]
+    for site, subsite, pref, desc, exp_sg in rare_cases:
+        add(site, subsite, "rare_subsite", pref, desc, exp_stage=exp_sg)
+
+    # Ensure 100% unique case summaries and >= 1,080 cases
     unique_summaries = {c.case.case_summary for c in cases}
     if len(unique_summaries) != len(cases):
         dups = [k for k, v in Counter(c.case.case_summary for c in cases).items() if v > 1]
         raise AssertionError(f"Duplicate summaries found ({len(cases) - len(unique_summaries)}): {dups}")
-    assert len(cases) >= 1000, f"Expected >= 1000 cases, got {len(cases)}"
+    assert len(cases) >= 1080, f"Expected >= 1080 cases, got {len(cases)}"
     return cases
 
 
