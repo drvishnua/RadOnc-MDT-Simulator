@@ -10,7 +10,7 @@ from app.services.intake.clinical_parser import parse_clinical_intake_text
 _CORE_FIELDS = ("age_years", "sex_at_birth", "primary_site", "histology", "performance_status")
 
 _UNKNOWN_REPLY_RE = re.compile(
-    r"^\s*(?:not\s+known|unknown|not\s+reported|cannot\s+provide|skip|n/?a|na)\s*[.!]?\s*$",
+    r"^(?:not\s+known|unknown|not\s+reported|cannot\s+provide|skip|n/?a|na)[.!]?$",
     re.IGNORECASE,
 )
 
