@@ -80,9 +80,14 @@ def test_multi_provider_dedup_and_mocked_sync(tmp_path, monkeypatch) -> None:
             return False
 
         def get(self, url: str, params=None):
-            if "esearch.fcgi" in url:
+            from urllib.parse import urlparse
+
+            parsed = urlparse(str(url))
+            host = (parsed.hostname or "").lower()
+            path = parsed.path.lower()
+            if host == "eutils.ncbi.nlm.nih.gov" and path.endswith("/esearch.fcgi"):
                 return _FakeResp({"esearchresult": {"idlist": ["38123456"]}})
-            if "esummary.fcgi" in url:
+            if host == "eutils.ncbi.nlm.nih.gov" and path.endswith("/esummary.fcgi"):
                 return _FakeResp({
                     "result": {
                         "38123456": {
@@ -93,7 +98,7 @@ def test_multi_provider_dedup_and_mocked_sync(tmp_path, monkeypatch) -> None:
                         }
                     }
                 })
-            if "clinicaltrials.gov" in url:
+            if host == "clinicaltrials.gov":
                 return _FakeResp({
                     "studies": [{
                         "protocolSection": {
@@ -106,7 +111,7 @@ def test_multi_provider_dedup_and_mocked_sync(tmp_path, monkeypatch) -> None:
                         }
                     }]
                 })
-            if "europepmc" in url:
+            if host == "www.ebi.ac.uk" and "/europepmc/" in path:
                 return _FakeResp({
                     "resultList": {
                         "result": [{
@@ -119,7 +124,7 @@ def test_multi_provider_dedup_and_mocked_sync(tmp_path, monkeypatch) -> None:
                         }]
                     }
                 })
-            if "crossref.org" in url:
+            if host == "api.crossref.org":
                 return _FakeResp({
                     "message": {
                         "items": [{
