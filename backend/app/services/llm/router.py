@@ -18,6 +18,7 @@ from app.services.llm.settings_store import (
     get_llm_settings,
     resolve_tier_route,
 )
+from app.services.resource_guard import get_cpu_budget
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -91,11 +92,12 @@ def _build_provider_request(
             "format": schema_type.model_json_schema(),
             "stream": False,
             "think": False,
-            "keep_alive": "30m",
+            "keep_alive": app_config.RADONC_OLLAMA_KEEP_ALIVE,
             "options": {
                 "temperature": temperature,
                 "num_predict": num_predict,
                 "num_ctx": num_ctx or app_config.OLLAMA_NUM_CTX,
+                "num_thread": get_cpu_budget(),
             },
         }
         if system_prompt:

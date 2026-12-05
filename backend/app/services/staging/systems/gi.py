@@ -161,7 +161,7 @@ def stage_gi(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: 
             t = "T4b"
         elif ("peritoneum" in combined or "peritoneal" in combined) and "no peritoneal" not in combined:
             t = "T4a"
-        elif any(k in combined for k in ("mesorectal invasion", "mesorectal fat", "perirectal invasion", "perirectal fat", "subserosa")) or ("muscularis propria" in combined and "through" in combined):
+        elif any(k in combined for k in ("mesorectal invasion", "mesorectal fat", "perirectal invasion", "perirectal fat", "subserosa", "extramural invasion", "ct3b", "ct3")) or ("muscularis propria" in combined and "through" in combined):
             t = "T3"
             findings.append("Extension beyond muscularis propria / into mesorectum (T3)")
         elif "muscularis propria" in combined:

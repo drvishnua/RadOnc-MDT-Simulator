@@ -82,7 +82,15 @@ export interface ArchivedCase {
   primarySite: string;
   diagnosis: string;
   stage: string;
-  status: 'Completed' | 'Stopped Early';
+  status: 'Completed' | 'Stopped Early' | 'Pre-MDT Saved' | 'Running' | 'Paused' | 'Failed';
+  patientId?: string | null;
+  caseVersionId?: string | null;
+  activeRound?: number;
+  activeSpeakerId?: string | null;
+  activeSpeakerName?: string | null;
+  completedAgentsCount?: number;
+  totalAgentsCount?: number;
+  livePartialOpinions?: Array<{ agentId: string; agentName: string; conclusion: string; status: AgentSeatStatus }>;
   consensusPercent: number;
   createdAt: string;
   primaryRecommendation: string;

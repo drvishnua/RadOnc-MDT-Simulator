@@ -1,6 +1,8 @@
 """Site-Specific Mandatory Staging Workup Audit for STG-00."""
 from __future__ import annotations
 
+import re
+
 from app.schemas import SyntheticCase
 from app.services.staging.feature_extractor import StagingFeaturePayload, collect_case_text
 
@@ -47,17 +49,33 @@ def audit_mandatory_workup(
                 )
             )
     elif site_key == "colorectal":
+        has_rectal_mri = bool(
+            w.get("pelvic_mri")
+            or re.search(
+                r"\b(?:rectal\s+mri|pelvic\s+mri|mri\s+pelvis|mri\s+rectum|mesorectal\s+fascia|mrf|emvi|\d+\s*mm\s+emi)\b",
+                combined,
+                re.IGNORECASE,
+            )
+        )
+        has_mrf_emvi = bool(
+            (b.mrf_status != "not_reported" and b.emvi_status != "not_reported")
+            or re.search(
+                r"\bmrf\b|\bmesorectal\s+fascia\b|\bcrm\b|\bemvi[\+\-]?\b",
+                combined,
+                re.IGNORECASE,
+            )
+        )
         audit.append(
             _item(
                 "Pelvic / Rectal MRI",
-                "present" if w.get("pelvic_mri") else "missing_mandatory",
+                "present" if has_rectal_mri else "missing_mandatory",
                 "Mandatory for local T/N and mesorectal fascia assessment in rectal cancer.",
             )
         )
         audit.append(
             _item(
                 "MRF & EMVI Status",
-                "present" if (b.mrf_status != "not_reported" and b.emvi_status != "not_reported") else "missing_recommended",
+                "present" if has_mrf_emvi else "missing_recommended",
                 "MRF and EMVI refine neoadjuvant TNT vs. CRT risk stratification.",
             )
         )

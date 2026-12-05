@@ -1125,6 +1125,182 @@
         "Dosimetrist",
         "Medical Physicist"
       ]
+    },
+    {
+      "id": "BREAST-HEART-DMEAN-4-DIBH",
+      "source_id": "NCCN-BREAST-2026",
+      "anatomical_site": "Breast",
+      "organ": "Heart",
+      "volume_spec": "Whole heart (DIBH for left-sided breast)",
+      "fractionation_type": "conventional",
+      "fractions": "standard or moderate hypofractionation (15-25 fx)",
+      "endpoint": "Major coronary events / ischemic heart disease",
+      "metric": "Mean dose",
+      "limit_value": 4.0,
+      "unit": "Gy",
+      "operator": "<",
+      "risk_rate_percent": "<1-2%",
+      "risk_level": "standard_safe",
+      "notes": "Target Mean Heart Dose < 2-4 Gy (ideally < 2 Gy with DIBH for left-sided breast RT; Darby et al. 7.4% relative excess per Gy).",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "BREAST-LAD-DMAX-20",
+      "source_id": "NCCN-BREAST-2026",
+      "anatomical_site": "Breast",
+      "organ": "LAD Coronary Artery",
+      "volume_spec": "Left anterior descending artery",
+      "fractionation_type": "conventional",
+      "fractions": "standard or moderate hypofractionation (15-25 fx)",
+      "endpoint": "Coronary stenosis / late ischemic toxicity",
+      "metric": "Dmax",
+      "limit_value": 20.0,
+      "unit": "Gy",
+      "operator": "<",
+      "risk_rate_percent": "<2%",
+      "risk_level": "standard_safe",
+      "notes": "Keep LAD Dmax < 15-20 Gy using DIBH and cardiac-sparing tangential/VMAT fields.",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "BREAST-IPSILATERAL-LUNG-V20-20",
+      "source_id": "NCCN-BREAST-2026",
+      "anatomical_site": "Breast",
+      "organ": "Ipsilateral Lung",
+      "volume_spec": "Ipsilateral lung",
+      "fractionation_type": "conventional",
+      "fractions": "standard or moderate hypofractionation (15-25 fx)",
+      "endpoint": "Symptomatic radiation pneumonitis",
+      "metric": "V20",
+      "limit_value": 20.0,
+      "unit": "%",
+      "operator": "<",
+      "risk_rate_percent": "<2%",
+      "risk_level": "standard_safe",
+      "notes": "Keep ipsilateral lung V20 < 15-20% for whole-breast RT without nodal irradiation.",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "BREAST-CONTRALATERAL-BREAST-DMEAN-3",
+      "source_id": "NCCN-BREAST-2026",
+      "anatomical_site": "Breast",
+      "organ": "Contralateral Breast",
+      "volume_spec": "Contralateral breast parenchyma",
+      "fractionation_type": "conventional",
+      "fractions": "standard or moderate hypofractionation (15-25 fx)",
+      "endpoint": "Secondary radiation-induced breast malignancy",
+      "metric": "Mean dose",
+      "limit_value": 3.0,
+      "unit": "Gy",
+      "operator": "<",
+      "risk_rate_percent": "<1%",
+      "risk_level": "standard_safe",
+      "notes": "Minimize contralateral breast scatter; keep mean dose < 3 Gy.",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "EMBRACE-CERVIX-BLADDER-D2CC-90",
+      "source_id": "EMBRACE-II-2021",
+      "anatomical_site": "Cervix",
+      "organ": "Bladder",
+      "volume_spec": "D2cc (EBRT + IGABT combined EQD2)",
+      "fractionation_type": "conventional",
+      "fractions": "EBRT 45 Gy/25 fx + IGABT boost (EQD2 a/b=3)",
+      "endpoint": "Late Grade >= 2-3 urinary/vesicovaginal fistula toxicity",
+      "metric": "D2cc",
+      "limit_value": 90.0,
+      "unit": "Gy EQD2",
+      "operator": "<",
+      "risk_rate_percent": "<5-10%",
+      "risk_level": "standard_safe",
+      "notes": "EMBRACE-II / GEC-ESTRO: keep Bladder D2cc < 80-90 Gy EQD2 (planning aim < 80 Gy EQD2, hard limit < 90 Gy EQD2).",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "EMBRACE-CERVIX-RECTUM-D2CC-75",
+      "source_id": "EMBRACE-II-2021",
+      "anatomical_site": "Cervix",
+      "organ": "Rectum",
+      "volume_spec": "D2cc (EBRT + IGABT combined EQD2)",
+      "fractionation_type": "conventional",
+      "fractions": "EBRT 45 Gy/25 fx + IGABT boost (EQD2 a/b=3)",
+      "endpoint": "Late Grade >= 2-3 proctitis / rectovaginal fistula",
+      "metric": "D2cc",
+      "limit_value": 75.0,
+      "unit": "Gy EQD2",
+      "operator": "<",
+      "risk_rate_percent": "<5%",
+      "risk_level": "standard_safe",
+      "notes": "EMBRACE-II / GEC-ESTRO: keep Rectum D2cc < 65-75 Gy EQD2 (planning aim < 65 Gy EQD2, hard limit < 75 Gy EQD2).",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "EMBRACE-CERVIX-SIGMOID-D2CC-75",
+      "source_id": "EMBRACE-II-2021",
+      "anatomical_site": "Cervix",
+      "organ": "Sigmoid",
+      "volume_spec": "D2cc (EBRT + IGABT combined EQD2)",
+      "fractionation_type": "conventional",
+      "fractions": "EBRT 45 Gy/25 fx + IGABT boost (EQD2 a/b=3)",
+      "endpoint": "Late sigmoid stricture / perforation",
+      "metric": "D2cc",
+      "limit_value": 75.0,
+      "unit": "Gy EQD2",
+      "operator": "<",
+      "risk_rate_percent": "<5%",
+      "risk_level": "standard_safe",
+      "notes": "EMBRACE-II / GEC-ESTRO: keep Sigmoid D2cc < 70-75 Gy EQD2.",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
+    },
+    {
+      "id": "EMBRACE-CERVIX-BOWEL-D2CC-75",
+      "source_id": "EMBRACE-II-2021",
+      "anatomical_site": "Cervix",
+      "organ": "Bowel",
+      "volume_spec": "D2cc (EBRT + IGABT combined EQD2)",
+      "fractionation_type": "conventional",
+      "fractions": "EBRT 45 Gy/25 fx + IGABT boost (EQD2 a/b=3)",
+      "endpoint": "Late small bowel obstruction / enteritis",
+      "metric": "D2cc",
+      "limit_value": 75.0,
+      "unit": "Gy EQD2",
+      "operator": "<",
+      "risk_rate_percent": "<5%",
+      "risk_level": "standard_safe",
+      "notes": "EMBRACE-II / GEC-ESTRO: keep Bowel D2cc < 70-75 Gy EQD2.",
+      "target_specialists": [
+        "Radiation Oncologist",
+        "Dosimetrist",
+        "Medical Physicist"
+      ]
     }
   ]
 }

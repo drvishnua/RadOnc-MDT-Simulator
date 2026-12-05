@@ -218,3 +218,38 @@ def test_reconciler_backfills_oar_table_and_structured_dissent(tmp_path, monkeyp
     assert len(report.structured_dissent_report) >= 1
     assert any("RO-10" in item.dissenting_roles for item in report.structured_dissent_report)
     assert report.citation_audit_scorecard is not None
+
+
+def test_pre_mdt_saved_case_appears_in_patients_before_run(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import run_store
+
+    db_path = tmp_path / "test_pre_mdt.sqlite3"
+    monkeypatch.setattr(run_store, "DB_PATH", db_path)
+    run_store.initialize_database()
+
+    with TestClient(app) as client:
+        create_res = client.post("/api/intakes", json={"case": _sample_case().model_dump()})
+        assert create_res.status_code == 200
+        session_id = create_res.json()["session_id"]
+
+        accept_res = client.post(f"/api/intakes/{session_id}/accept", json={"confirmed": True})
+        assert accept_res.status_code == 200
+
+        promote_res = client.post(
+            f"/api/intakes/{session_id}/promote",
+            json={"patient_name": "Pre-MDT Test Patient"},
+        )
+        assert promote_res.status_code == 200
+        pid = promote_res.json()["patient_id"]
+
+        list_res = client.get("/api/patients")
+        assert list_res.status_code == 200
+        patients = list_res.json()["patients"]
+        match = next((p for p in patients if p["patient_id"] == pid), None)
+        assert match is not None
+        assert match["simulation_count"] == 0
+        assert match["pre_mdt_saved"] is True
+        assert match["latest_run_status"] == "pre_mdt_saved"
+

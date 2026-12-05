@@ -116,7 +116,13 @@ def stage_breast(case: SyntheticCase, features: StagingFeaturePayload) -> SiteSt
     _, summary, imaging, pathology, combined = collect_case_text(case)
     findings: list[str] = []
 
-    if "inflammatory" in combined or "peau d'orange" in combined:
+    if (
+        features.prior_treatment_context == "post_neoadjuvant"
+        and any(k in combined for k in ("ypt0", "complete pathologic response", "pathologic complete response"))
+    ):
+        t = "T0"
+        findings.append("Post-NACT pathologic complete response in breast (ypT0)")
+    elif "inflammatory" in combined or "peau d'orange" in combined:
         t = "T4d"
         findings.append("Inflammatory breast carcinoma features (T4d)")
     elif any(k in combined for k in ("skin ulceration", "satellite skin", "chest wall", "pectoral")):
@@ -137,7 +143,13 @@ def stage_breast(case: SyntheticCase, features: StagingFeaturePayload) -> SiteSt
     else:
         t = "TX"
 
-    if features.nodal_positive is False:
+    if (
+        features.prior_treatment_context == "post_neoadjuvant"
+        and any(k in combined for k in ("ypn0", "complete pathologic response in both breast and axilla", "0/3 nodes positive"))
+    ):
+        n = "N0"
+        findings.append("Post-NACT nodal pathologic complete response (ypN0)")
+    elif features.nodal_positive is False:
         n = "N0"
         findings.append("No regional nodal involvement (N0)")
     elif features.nodal_positive is True:
@@ -152,14 +164,20 @@ def stage_breast(case: SyntheticCase, features: StagingFeaturePayload) -> SiteSt
         n = "NX"
 
     m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
-    anatomic = _derive_anatomic_stage(t, n, m)
+    if t == "T0" and n == "N0":
+        anatomic = "ypT0 ypN0 (pCR)"
+    else:
+        anatomic = _derive_anatomic_stage(t, n, m)
 
     b = features.biomarkers
     prog_group, missing_prog = _derive_prognostic_stage(
         anatomic, t, n, m, b.grade, b.er, b.pr, b.her2
     )
     prefix = "p" if features.prior_treatment_context == "post_surgery" else ("yp" if features.prior_treatment_context == "post_neoadjuvant" else "c")
-    label = f"{prefix}{t} {n} {m} ({anatomic})"
+    if t == "T0" and n == "N0" and features.prior_treatment_context == "post_neoadjuvant":
+        label = f"ypT0 ypN0 {m} (pCR)"
+    else:
+        label = f"{prefix}{t} {n} {m} ({anatomic})"
 
     prog_dict: dict[str, Any] | None = None
     if prog_group:

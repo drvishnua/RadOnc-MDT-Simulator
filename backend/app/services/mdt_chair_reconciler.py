@@ -59,7 +59,10 @@ def _build_citation_audit_scorecard(
         str(draft.clinical_rationale or ""),
         str(draft.clinical_rationale_synthesis or ""),
     ]
-    for _, rec in (*r1_records, *r2_records, *r3_records):
+    for row, rec in (*r1_records, *r2_records, *r3_records):
+        aid = str(row.get("agent_id") or "").upper()
+        if aid.startswith("PP-"):
+            continue
         for field in (
             "spoken_statement",
             "provisional_conclusion",
@@ -70,13 +73,13 @@ def _build_citation_audit_scorecard(
             if isinstance(val, str) and val.strip():
                 chunks.append(val)
         for cit in rec.get("citations") or []:
-            c_str = str(cit or "").strip()
+            from app.services.evidence.citation_gate import normalize_source_id
+            c_str = normalize_source_id(str(cit or ""))
             if not c_str:
                 continue
             low = c_str.lower()
             if (
-                low.startswith("[source_id:")
-                or "pmid:" in low
+                "pmid:" in low
                 or low.startswith("nct")
                 or "doi:" in low
             ):
@@ -117,12 +120,26 @@ def _build_citation_audit_scorecard(
 def _backfill_rt_prescription_and_oar_table(
     draft: FinalReportDraft,
     primary_site: str,
+    sex_at_birth: str | None = None,
 ) -> list[RtPrescriptionOarRow]:
-    """Ensure site-appropriate OAR constraints are present without fabricating target doses."""
-    rows = list(draft.rt_prescription_and_oar_table or [])
+    """Ensure site- and sex-appropriate OAR constraints are present without fabricating target doses."""
+    sex_low = (sex_at_birth or "").strip().lower()
+    site_low = (primary_site or "").strip().lower()
+    is_pelvic_site = any(k in site_low for k in ("prostate", "rectum", "rectal", "cervix", "endometri", "bladder", "pelv", "anal", "gyn"))
+
+    rows: list[RtPrescriptionOarRow] = []
+    for row in (draft.rt_prescription_and_oar_table or []):
+        if row.entry_type == "oar":
+            org_low = row.target_or_oar.lower()
+            if sex_low == "female" and any(m_org in org_low for m_org in ("penile bulb", "testes", "prostate")):
+                continue
+            if "penile bulb" in org_low and not is_pelvic_site:
+                continue
+        rows.append(row)
+
     has_oar = any(row.entry_type == "oar" for row in rows)
-    if not has_oar and (primary_site or "").strip():
-        constraints = get_constraints_for_site(primary_site)[:5]
+    if not has_oar and site_low:
+        constraints = get_constraints_for_site(primary_site, sex_at_birth=sex_at_birth)[:5]
         for c in constraints:
             limit_str = f"{c.operator} {c.limit_value:g} {c.unit}"
             rows.append(
@@ -138,14 +155,45 @@ def _backfill_rt_prescription_and_oar_table(
     return rows[:25]
 
 
+def _sanitize_unanimity_overclaim(text: str) -> str:
+    """Replace overclaiming 'unanimously' phrasing with 'predominantly' instead of wiping text."""
+    if not text:
+        return ""
+    return re.sub(r"\bunanimously\b", "predominantly", text, flags=re.IGNORECASE)
+
+
 def _backfill_structured_dissent_report(
     draft: FinalReportDraft,
     minority_views: list[str],
     reconciled_flags: list[ResolvedRedFlag],
+    excluded_concur_roles: set[str] | None = None,
 ) -> list[StructuredDissentItem]:
-    """Preserve structured dissent items when omitted by the LLM draft."""
+    """Preserve structured dissent items when omitted by the LLM draft; drop empty/ungrounded rows."""
+    excluded = excluded_concur_roles or set()
+    r3_dissent_roles = [
+        r
+        for view in minority_views
+        for r in _ROLE_ID_RE.findall(str(view or ""))
+        if r not in excluded
+    ]
     if draft.structured_dissent_report:
-        return list(draft.structured_dissent_report)[:20]
+        filtered: list[StructuredDissentItem] = []
+        for item in draft.structured_dissent_report:
+            roles = [r for r in (item.dissenting_roles or []) if r not in excluded]
+            if not roles:
+                # Try to backfill from core_clinical_disagreement or Round 3 dissenting roles
+                inferred = [r for r in _ROLE_ID_RE.findall(str(item.core_clinical_disagreement or "")) if r not in excluded]
+                roles = inferred or r3_dissent_roles[:1]
+            basis = str(item.evidence_or_safety_basis or "").strip()
+            if not roles or not basis:
+                continue
+            filtered.append(
+                item.model_copy(update={"dissenting_roles": roles})
+                if roles != list(item.dissenting_roles or [])
+                else item
+            )
+        if filtered:
+            return filtered[:20]
 
     items: list[StructuredDissentItem] = []
     seen_texts: set[str] = set()
@@ -234,17 +282,22 @@ def reconcile_chair_report_draft(
 
     modal_position = _unique_modal_position(final_counts)
     minority_views: list[str] = []
+    concur_support_roles: set[str] = set()
     for row, result in r3:
-        position = result.get("position")
+        agent = str(row.get("agent_id") or "unknown role")
+        position = str(result.get("position") or "").strip().lower()
         stance_status = str(result.get("stance_status") or "").strip().lower()
+        is_dissent = stance_status == "dissent" or position == "opposes"
+        is_supports_concur = position == "supports" and stance_status == "concur"
+        if is_supports_concur:
+            concur_support_roles.add(agent)
+            continue
         is_non_modal = bool(
             position
             and position != "insufficient_information"
             and (modal_position is None or position != modal_position)
         )
-        is_dissent = stance_status == "dissent"
         if is_non_modal or is_dissent:
-            agent = row.get("agent_id", "unknown role")
             role = row.get("agent_name", "Role")
             conclusion = result.get("simplified_conclusion") or result.get("provisional_conclusion") or ""
             minority_views.append(
@@ -449,8 +502,39 @@ def reconcile_chair_report_draft(
     ro_summary = _best_modality_summary("RO-", ("gy", "fx", "brachytherapy", "imrt", "vmat", "rt", "radiation", "irradiation", "dibh", "hr-ctv", "oar"))
     mo_summary = _best_modality_summary("MO-", ("cisplatin", "carboplatin", "chemo", "systemic", "endocrine", "cdk4/6", "tamoxifen", "aromatase", "her2", "oncotype", "immunotherapy", "pembrolizumab"))
     so_summary = _best_modality_summary("SO-", ("surg", "resect", "salvage", "non-surgical", "definitive chemoradiation", "mastectomy", "lumpectomy", "bcs", "slnb", "alnd", "axillary", "margin", "hysterectomy", "biopsy"))
+    safe_draft_primary = _sanitize_unanimity_overclaim(draft.primary_recommendation or "")
+    safe_draft_conclusion = (
+        ""
+        if (not safe_draft_primary and re.search(r"\bunanimously\b", draft.chair_conclusion or "", re.IGNORECASE))
+        else _sanitize_unanimity_overclaim(draft.chair_conclusion or "")
+    )
+    safe_rationale_fallback = (
+        ""
+        if (
+            not safe_draft_primary
+            and not safe_draft_conclusion
+            and re.search(
+                r"\bunanimously\b",
+                str(draft.clinical_rationale_synthesis or draft.clinical_rationale or ""),
+                re.IGNORECASE,
+            )
+        )
+        else _sanitize_unanimity_overclaim(
+            str(draft.clinical_rationale_synthesis or draft.clinical_rationale or "")
+        )
+    )
     chair_conclusion = _compact(
-        redact_flagged_tnm_values(draft.primary_recommendation or "", []),
+        redact_flagged_tnm_values(
+            safe_draft_primary
+            or safe_draft_conclusion
+            or safe_rationale_fallback
+            or (
+                f"{ro_summary} {mo_summary} {so_summary}".strip()
+                if (safe_draft_primary and any((ro_summary, mo_summary, so_summary)))
+                else ""
+            ),
+            [],
+        ),
         2500,
     ) or (
         "No treatment recommendation can be made from the supplied case. No proposition-level "
@@ -480,9 +564,73 @@ def reconcile_chair_report_draft(
     unresolved = _unique_strings(unresolved, limit=15)
 
     primary_rec = _compact(
-        redact_flagged_tnm_values(draft.primary_recommendation or draft.chair_conclusion or "", []),
+        redact_flagged_tnm_values(safe_draft_primary or safe_draft_conclusion or safe_rationale_fallback or "", []),
         2500,
     ) or chair_conclusion
+
+    # Treatment-sequence reconciliation guardrails
+    site_low_seq = (case.primary_site or "").lower()
+    sum_low_seq = (case.case_summary or "").lower()
+    if any(k in site_low_seq for k in ("oral", "tongue")) and not (case.prior_treatment or []) and "base of tongue" not in site_low_seq:
+        is_inoperable_or_refused = bool(
+            re.search(r"\b(?:medically\s+inoperable|unresectable|refus(?:es|ed)\s+surgery|declin(?:es|ed)\s+surgery)\b", sum_low_seq)
+        )
+        has_upfront_surg = bool(
+            re.search(
+                r"(?<!over\s)(?<!instead\s)(?<!of\s)\b(?:step\s*1|upfront\s+(?:primary\s+)?surg|primary\s+surgical\s+resection|partial\s+glossectomy)\b",
+                chair_conclusion,
+                re.IGNORECASE,
+            )
+            and not re.search(r"\b(?:over|instead\s+of)\s+(?:upfront\s+)?(?:primary\s+)?surgical\s+resection\b", chair_conclusion, re.IGNORECASE)
+        )
+        drifted_to_dcrt = bool(
+            re.search(r"\b(?:postoperative|definitive\s+(?:concurrent\s+)?chemoradiation|definitive\s+rt|dcrt\b)\b", chair_conclusion, re.IGNORECASE)
+        )
+        if not is_inoperable_or_refused and (not has_upfront_surg or drifted_to_dcrt):
+            step1_prefix = (
+                "Step 1: Upfront primary surgical resection (partial glossectomy + ipsilateral selective neck dissection) "
+                "is the Category 1 primary standard for resectable oral cavity SCC, with adjuvant RT (60-66 Gy) or "
+                "concurrent cisplatin-RT strictly conditional on final surgical pathology (positive margins or ENE). "
+            )
+            if drifted_to_dcrt and re.search(
+                r"\b(?:definitive\s+(?:concurrent\s+)?chemoradiation(?:\s*\(dcrt\))?|dcrt)\b[^.]{0,60}\bis\s+the\s+preferred\s+primary\s+modality",
+                chair_conclusion,
+                re.IGNORECASE,
+            ):
+                chair_conclusion = _compact(step1_prefix, 2500)
+                primary_rec = _compact(step1_prefix, 2500)
+            elif not has_upfront_surg:
+                cleaned_tail = re.sub(
+                    r"No treatment recommendation can be made from the supplied case\.\s*"
+                    r"(?:No proposition-level consensus or proposition-specific disagreement can be established because the saved contributions do not identify a shared proposition\.\s*)?",
+                    "",
+                    chair_conclusion,
+                    flags=re.IGNORECASE,
+                ).strip()
+                cleaned_primary_tail = re.sub(
+                    r"No treatment recommendation can be made from the supplied case\.\s*"
+                    r"(?:No proposition-level consensus or proposition-specific disagreement can be established because the saved contributions do not identify a shared proposition\.\s*)?",
+                    "",
+                    primary_rec,
+                    flags=re.IGNORECASE,
+                ).strip()
+                chair_conclusion = _compact(step1_prefix + cleaned_tail, 2500)
+                primary_rec = _compact(step1_prefix + cleaned_primary_tail, 2500)
+    if "prostate" in site_low_seq:
+        m_ipss = re.search(r"\bipss\s*(?:score\s*)?(?:is|of|:|=)?\s*(\d{1,2})\b", sum_low_seq)
+        if m_ipss and int(m_ipss.group(1)) >= 15 and "ipss" not in chair_conclusion.lower():
+            ipss_note = " Given baseline IPSS >= 15, explicitly counsel on higher urinary toxicity with 5-fx SBRT vs moderate hypofractionation, and pair with 4-6 months short-course ADT."
+            chair_conclusion = _compact(chair_conclusion + ipss_note, 2500)
+            primary_rec = _compact(primary_rec + ipss_note, 2500)
+    if "rect" in site_low_seq and ("tnt" in chair_conclusion.lower() or "total neoadjuvant" in chair_conclusion.lower()):
+        if re.search(r"(?:tnt|total neoadjuvant therapy)[^.]{0,120}(?:contingent|conditional)\s+(?:upon|on)\s+achieving\s+a\s+complete\s+clinical\s+response", chair_conclusion, re.IGNORECASE):
+            chair_conclusion = re.sub(
+                r"(?:contingent|conditional)\s+(?:upon|on)\s+achieving\s+a\s+complete\s+clinical\s+response[^.]*",
+                "with non-operative Watch-and-Wait conditioned on achieving a complete clinical response (cCR) after completing TNT",
+                chair_conclusion,
+                flags=re.IGNORECASE,
+            )
+            primary_rec = chair_conclusion
     rationale_synth = _compact(
         redact_flagged_tnm_values(
             draft.clinical_rationale_synthesis or draft.clinical_rationale or draft.overall_educational_synthesis or "",
@@ -497,21 +645,35 @@ def reconcile_chair_report_draft(
         ),
         4000,
     ) or overall
-    dissent_alt = (
+    raw_dissent_alt = (
         _unique_strings(draft.dissenting_alternative_views or draft.dissenting_views, limit=20)
         if (draft.dissenting_alternative_views or draft.dissenting_views)
         else list(minority_views)[:20]
     )
-    raw_follow_up = (
-        _unique_strings(draft.follow_up_plan_next_steps or draft.follow_up_plan, limit=20)
-        if (draft.follow_up_plan_next_steps or draft.follow_up_plan)
-        else list(case.known_unknowns or missing_information)[:20]
-    )
+    dissent_alt = list(raw_dissent_alt)
+
+    if draft.follow_up_plan_next_steps or draft.follow_up_plan:
+        raw_follow_up = _unique_strings(draft.follow_up_plan_next_steps or draft.follow_up_plan, limit=12)
+    else:
+        raw_follow_up = _unique_strings(
+            list(case.known_unknowns or []) + [f"Verify/obtain: {m}" for m in missing_information[:8]],
+            limit=10,
+        )
     already_provided_tokens = ("ecog 0", "er 90%", "er-positive", "pr 70%", "invasive ductal carcinoma")
-    follow_up_steps = [
-        step for step in raw_follow_up
-        if not any(tok in step.casefold() for tok in already_provided_tokens)
-    ] or list(case.known_unknowns or ["Confirm pending biomarker/staging workup before final treatment."])
+    seen_follow_keys: set[str] = set()
+    follow_up_steps: list[str] = []
+    for step in raw_follow_up:
+        if any(tok in step.casefold() for tok in already_provided_tokens):
+            continue
+        norm_key = re.sub(r"[^a-z0-9]+", " ", step.casefold()).strip()
+        if not norm_key or norm_key in seen_follow_keys:
+            continue
+        seen_follow_keys.add(norm_key)
+        follow_up_steps.append(_compact(step, 280))
+        if len(follow_up_steps) >= 8:
+            break
+    if not follow_up_steps:
+        follow_up_steps = list(case.known_unknowns or ["Confirm pending biomarker/staging workup before final treatment."])[:8]
 
     specialty_weight_list = list(draft.specialty_weighting or [])
     if not specialty_weight_list or sum(int(w.get("weight_percent", 0)) for w in specialty_weight_list if isinstance(w, dict)) != 100:
@@ -570,9 +732,19 @@ def reconcile_chair_report_draft(
                 ResolvedRedFlag(
                     agent_id=aid,
                     issue=issue_text,
-                    resolution=f"Requires pre-treatment verification and documented sign-off prior to initiating therapy ({aid}).",
+                    resolution=f"Action ({aid}): Verify and resolve '{_compact(issue_text, 140)}' prior to final plan sign-off.",
                 )
             )
+
+    red_flag_roles = {rf.agent_id for rf in reconciled_flags if getattr(rf, "agent_id", None)}
+    excluded_concur_roles = concur_support_roles - red_flag_roles
+    dissent_alt = [
+        item for item in raw_dissent_alt
+        if not (
+            (roles_in_item := set(_ROLE_ID_RE.findall(item)))
+            and roles_in_item.issubset(excluded_concur_roles)
+        )
+    ]
 
     total_r3 = max(1, sum(final_counts.values()))
     r3_supports = final_counts.get("supports", 0)
@@ -672,20 +844,34 @@ def reconcile_chair_report_draft(
         elif sum(final_counts.values()) > 0:
             consensus_status = "no_consensus"
 
-    def _br_to_nl(val: str) -> str:
-        return re.sub(r"<br\s*/?>", "\n", val, flags=re.IGNORECASE)
+    def _clean_user_prose(val: str) -> str:
+        no_br = re.sub(r"<br\s*/?>", "\n", val, flags=re.IGNORECASE)
+        no_flag_tags = re.sub(r"\s*\[flagged[^\]]*\]", "", no_br, flags=re.IGNORECASE)
+        return re.sub(r" {2,}", " ", no_flag_tags).strip()
 
-    chair_conclusion = _br_to_nl(chair_conclusion)
-    primary_rec = _br_to_nl(primary_rec)
-    rationale_text = _br_to_nl(rationale_text)
-    rationale_synth = _br_to_nl(rationale_synth)
-    overall = _br_to_nl(overall)
-    dissent_alt = [_br_to_nl(v) for v in dissent_alt]
-    follow_up_steps = [_br_to_nl(v) for v in follow_up_steps]
+    chair_conclusion = _clean_user_prose(chair_conclusion)
+    primary_rec = _clean_user_prose(primary_rec)
+    rationale_text = _clean_user_prose(rationale_text)
+    rationale_synth = _clean_user_prose(rationale_synth)
+    overall = _clean_user_prose(overall)
+    dissent_alt = [_clean_user_prose(v) for v in dissent_alt]
+    follow_up_steps = [_clean_user_prose(v) for v in follow_up_steps]
+    summary_cards = summary_cards.model_copy(
+        update={
+            "radiation_plan": _clean_user_prose(summary_cards.radiation_plan),
+            "systemic_therapy": _clean_user_prose(summary_cards.systemic_therapy),
+            "surgical_plan": _clean_user_prose(summary_cards.surgical_plan),
+        }
+    )
 
-    rt_table = _backfill_rt_prescription_and_oar_table(draft, case.primary_site)
+    rt_table = _backfill_rt_prescription_and_oar_table(
+        draft, case.primary_site, sex_at_birth=getattr(case, "sex_at_birth", None)
+    )
     structured_dissent = _backfill_structured_dissent_report(
-        draft, minority_views, reconciled_flags[:40]
+        draft,
+        minority_views,
+        reconciled_flags[:40],
+        excluded_concur_roles=excluded_concur_roles,
     )
     citation_scorecard = _build_citation_audit_scorecard(draft, r1, r2, r3)
 
@@ -881,14 +1067,21 @@ async def generate_chair_report(
         list(getattr(case, "unavailable_resources", None) or []),
     )
 
+    from app.services.ollama import build_compact_case_fact_sheet
+    locked_facts_block = build_compact_case_fact_sheet(case)
+
     prompt = (
         f"ROUND 4 — {COORDINATOR_PROFILE['name']} (SG-07)\n"
         f"{COORDINATOR_PROFILE['prompt']}\n\n"
+        f"{locked_facts_block}\n\n"
         "EDUCATIONAL SAFETY BOUNDARIES: This is an educational record, not a clinical treatment decision. "
-        "Do not invent consensus, do not invent citations, and do not silently resolve contradictory facts. "
+        "Do not invent consensus, do not invent pseudo-IDs or citations (cite ONLY exact `[source_id: <ID>]` strings from the saved Evidence Bundle without ellipsis truncation), and do not silently resolve contradictory facts. "
         "Preserve the source-case's explicitly attributed opinions and every condition attached to them. Reconcile the saved R2/R3 substantive_challenges with originating role IDs and round. "
         "Treat position labels as descriptions, not votes; distinguish conditional views from support/opposition; software will retain saved Round-2 and Round-3 agreement statements separately; do not add extra JSON fields. "
         "ANTI-GROUPTHINK & RED-FLAG RESOLUTION: Explicitly resolve or acknowledge EVERY open red_flag in `resolved_red_flags` (`[{agent_id, issue, resolution}]`) before locking the synthesis. "
+        "TREATMENT-SEQUENCE GUARDRAILS: (1) For treatment-naive resectable oral cavity SCC, state upfront primary surgical resection + neck dissection as Step 1, with adjuvant RT/CRT strictly conditional on final surgical pathology; "
+        "(2) For localized unfavorable intermediate-risk prostate with IPSS >= 15, explicitly address urinary toxicity risk for 5-fx SBRT vs moderate hypofractionation and specify 4-6 months short-course ADT; "
+        "(3) For rectal TNT, condition Watch-and-Wait on cCR after completing TNT (never condition TNT on cCR to chemo). "
         "Populate `consensus_status` ('consensus' | 'qualified_consensus' | 'no_consensus') aligned with the actual Round 3 distribution (never hardcode 100% if positions are conditional), "
         "`primary_recommendation`, `clinical_rationale`, `specialty_weighting` ([{team, weight_percent, driver}] summing to 100 across all 6 teams), "
         "`dissenting_views`, `resolved_red_flags` (deduplicated, concise, issue-specific resolutions—never echo placeholder text), `follow_up_plan` (only truly pending tests/clearances, never already-provided facts), "

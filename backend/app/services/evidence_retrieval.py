@@ -625,13 +625,13 @@ class EvidenceRetrievalEngine:
                                     evidence_type="guideline",
                                 )
                             )
-                            if len(passages) >= limit:
+                            if len(passages) >= local_limit:
                                 break
-                    if len(passages) >= limit:
+                    if len(passages) >= local_limit:
                         break
 
         # Fallback to structured authoritative clinical catalogues when library index is unpopulated
-        if len(passages) < limit:
+        if len(passages) < local_limit:
             try:
                 from app.agents.catalog import AGENT_PROFILES
                 from app.services.reference_catalogue import get_active_reference_catalogue
@@ -655,6 +655,8 @@ class EvidenceRetrievalEngine:
                 lower_case_site = f"{primary_site} {clean_site}".lower()
                 if any(k in lower_case_site for k in ["tonsil", "oropharynx", "soft palate", "uvula", "base of tongue"]):
                     subsite_exclusions = ["larynx", "glottic", "glottis", "vocal cord", "supraglottic", "subglottic", "lung", "nsclc", "anal", "breast", "prostate"]
+                elif any(k in lower_case_site for k in ["oral cavity", "oral tongue", "tongue"]) and "base of tongue" not in lower_case_site and "oropharynx" not in lower_case_site:
+                    subsite_exclusions = ["oropharynx", "tonsil", "larynx", "glottic", "glottis", "astro-hn-2024", "definitive chemoradiation for oropharynx", "lung", "breast", "prostate"]
                 elif any(k in lower_case_site for k in ["larynx", "glottic", "vocal cord"]):
                     subsite_exclusions = ["tonsil", "oropharynx", "nasopharynx", "lung", "breast"]
 
@@ -683,6 +685,24 @@ class EvidenceRetrievalEngine:
                         bio_flags,
                         f"{entry_text} {' '.join(str(kp) for kp in (getattr(entry, 'key_passages', None) or []))}",
                         entry.source_id,
+                    ):
+                        continue
+
+                    sid_low = entry.source_id.lower()
+                    case_age = getattr(case, "age_years", None)
+                    if case_age is not None and case_age < 65 and (
+                        "harrisons-geriatric-fitness" in sid_low or "geriatric" in sid_low
+                    ):
+                        continue
+
+                    comorb_text = " ".join(getattr(case, "relevant_comorbidities", None) or []).lower()
+                    case_dm_blob = f"{comorb_text} {case.case_summary or ''}".lower()
+                    has_dm = bool(re.search(r"\b(?:diabetes|t2dm|dm\b|hba1c)\b", case_dm_blob))
+                    if ("ada-washman-diabetes" in sid_low or "diabetes" in sid_low) and not has_dm:
+                        continue
+
+                    if "rect" in lower_case_site and "anal" not in lower_case_site and (
+                        "nccn-anal" in sid_low or "anal" in re.split(r"[-_]", sid_low)
                     ):
                         continue
 
@@ -777,13 +797,44 @@ class EvidenceRetrievalEngine:
                         textbook_boost = 3.5 if entry.source_type == "textbook" else 0.0
                         toxicity_boost = 0.0
 
-                    total_score = (site_match_count * 2.5) + (role_match_count * 1.5) + spec_match + named_bonus + textbook_boost + guideline_boost + toxicity_boost
+                    case_text_low = f"{lower_case_site} {case.case_summary or ''} {case.pathology_summary or ''}".lower()
+                    is_breast_b51 = "breast" in lower_case_site and any(
+                        k in case_text_low for k in ("ypn0", "ypt0", "pcr", "regional nodal irradiation", "b-51", "b51")
+                    )
+                    b51_boost = 35.0 if (is_breast_b51 and "nsabp-b51" in entry.source_id.lower()) else 0.0
+                    total_score = (site_match_count * 2.5) + (role_match_count * 1.5) + spec_match + named_bonus + textbook_boost + guideline_boost + toxicity_boost + b51_boost
                     scored_candidates.append((total_score, entry))
 
                 scored_candidates.sort(key=lambda x: x[0], reverse=True)
 
                 # Balanced selection: ensure at least one standard textbook and one guideline/trial are paired
                 selected_entries = []
+                case_text_low_sel = f"{lower_case_site} {case.case_summary or ''} {case.pathology_summary or ''} {' '.join(getattr(case, 'patient_goals', None) or [])}".lower()
+                is_nsclc_egfr = (
+                    any(k in lower_case_site for k in ("lung", "nsclc"))
+                    and "egfr" in case_text_low_sel
+                    and not any(neg in case_text_low_sel for neg in ("egfr negative", "egfr wildtype", "egfr wild-type"))
+                )
+                is_breast_b51 = "breast" in lower_case_site and any(
+                    k in case_text_low_sel for k in ("ypn0", "ypt0", "pcr", "regional nodal irradiation", "b-51", "b51")
+                )
+                is_rectal_high_risk = "rect" in lower_case_site and (
+                    any(k in case_text_low_sel for k in ("watch-and-wait", "watch and wait", "mrf", "emvi"))
+                    or bool(re.search(r"\b[1-5](?:\.\d+)?\s*cm\s+from\s+(?:the\s+)?anal\s+verge\b", case_text_low_sel))
+                )
+                if is_nsclc_egfr:
+                    laura_entry = next((e for _, e in scored_candidates if "laura" in e.source_id.lower()), None)
+                    if laura_entry is not None:
+                        selected_entries.append(laura_entry)
+                if is_breast_b51:
+                    b51_entry = next((e for _, e in scored_candidates if "nsabp-b51" in e.source_id.lower()), None)
+                    if b51_entry is not None and b51_entry not in selected_entries:
+                        selected_entries.append(b51_entry)
+                if is_rectal_high_risk:
+                    for key in ("opra", "rapido", "prodige-23", "prodige23"):
+                        rect_entry = next((e for _, e in scored_candidates if key in e.source_id.lower()), None)
+                        if rect_entry is not None and rect_entry not in selected_entries:
+                            selected_entries.append(rect_entry)
                 if clean_id == "RO-01":
                     # For RO-01, systematically pick one entry from each distinct professional society first (ASTRO, ESTRO, JASTRO/FARO, AROI, ABS, NCCN)
                     societies_seen = set()
@@ -815,6 +866,10 @@ class EvidenceRetrievalEngine:
                         snippet = entry.key_passages[0]
                     else:
                         snippet = f"{entry.title} - Authoritative evidence reference."
+                    if is_nsclc_egfr and "pacific" in entry.source_id.lower():
+                        snippet = "[EGFR CAUTION: PACIFIC durvalumab has limited/uncertain benefit in EGFR-mutated NSCLC; LAURA osimertinib consolidation is preferred.] " + snippet
+                    if is_rectal_high_risk and "prospect" in entry.source_id.lower():
+                        snippet = "[INELIGIBLE FOR PROSPECT: low rectal <=5 cm / threatened MRF / EMVI+ / Watch-and-Wait.] " + snippet
                     passages.append(
                         RetrievedPassage(
                             source_id=entry.source_id,
@@ -908,7 +963,7 @@ class EvidenceRetrievalEngine:
                 generic = [p for p in passages if p.source_id.upper() in generic_textbooks]
                 merged: list[RetrievedPassage] = []
                 seen_merged: set[str] = set()
-                for p in [*[x[1] for x in subsite_curated], *non_generic, *generic]:
+                for p in [*non_generic, *[x[1] for x in subsite_curated], *generic]:
                     if p.source_id.upper() not in seen_merged:
                         merged.append(p)
                         seen_merged.add(p.source_id.upper())
@@ -925,7 +980,100 @@ class EvidenceRetrievalEngine:
         except Exception:
             pass
 
-        return passages[:limit]
+        # Unified WS-5 post-filter, pinning, and eligibility annotation across all retrieval sources
+        case_age = getattr(case, "age_years", None)
+        comorb_text = " ".join(getattr(case, "relevant_comorbidities", None) or []).lower()
+        case_dm_blob = f"{comorb_text} {case.case_summary or ''}".lower()
+        has_dm = bool(re.search(r"\b(?:diabetes|t2dm|dm\b|hba1c)\b", case_dm_blob))
+        site_all_low = f"{raw_site or ''} {primary_site or ''} {clean_site or ''}".lower()
+        case_all_low = f"{site_all_low} {case.case_summary or ''} {case.pathology_summary or ''} {' '.join(getattr(case, 'patient_goals', None) or [])}".lower()
+        is_nsclc_egfr = (
+            any(k in site_all_low for k in ("lung", "nsclc"))
+            and "egfr" in case_all_low
+            and not any(neg in case_all_low for neg in ("egfr negative", "egfr wildtype", "egfr wild-type"))
+        )
+        is_breast_b51 = "breast" in site_all_low and any(
+            k in case_all_low for k in ("ypn0", "ypt0", "pcr", "regional nodal irradiation", "b-51", "b51")
+        )
+        is_rectal_high_risk = "rect" in site_all_low and (
+            any(k in case_all_low for k in ("watch-and-wait", "watch and wait", "mrf", "emvi"))
+            or bool(re.search(r"\b[1-5](?:\.\d+)?\s*cm\s+from\s+(?:the\s+)?anal\s+verge\b", case_all_low))
+        )
+
+        gated_passages: list[RetrievedPassage] = []
+        for p in passages:
+            sid_low = p.source_id.lower()
+            if case_age is not None and case_age < 65 and (
+                "harrisons-geriatric-fitness" in sid_low or "geriatric" in sid_low
+            ):
+                continue
+            if ("ada-washman-diabetes" in sid_low or "diabetes" in sid_low) and not has_dm:
+                continue
+            if "rect" in site_all_low and "anal" not in site_all_low and (
+                "nccn-anal" in sid_low or "anal" in re.split(r"[-_]", sid_low)
+            ):
+                continue
+            if is_nsclc_egfr and "pacific" in sid_low and "EGFR CAUTION" not in p.snippet:
+                p = p.model_copy(
+                    update={
+                        "snippet": "[EGFR CAUTION: PACIFIC durvalumab has limited/uncertain benefit in EGFR-mutated NSCLC; LAURA osimertinib consolidation is preferred.] " + p.snippet
+                    }
+                )
+            if is_rectal_high_risk and "prospect" in sid_low and "INELIGIBLE FOR PROSPECT" not in p.snippet:
+                p = p.model_copy(
+                    update={
+                        "snippet": "[INELIGIBLE FOR PROSPECT: low rectal <=5 cm / threatened MRF / EMVI+ / Watch-and-Wait.] " + p.snippet
+                    }
+                )
+            gated_passages.append(p)
+
+        pin_keys: tuple[str, ...] = ()
+        if is_nsclc_egfr:
+            pin_keys = ("laura",)
+        elif is_breast_b51:
+            pin_keys = ("nsabp-b51",)
+        elif is_rectal_high_risk:
+            pin_keys = ("opra", "rapido", "prodige-23", "prodige23")
+
+        if pin_keys:
+            try:
+                from app.services.reference_catalogue import get_active_reference_catalogue
+                cat_entries = get_active_reference_catalogue()
+                existing_up = {p.source_id.upper() for p in gated_passages}
+                for pk in reversed(pin_keys):
+                    idx_match = next((i for i, p in enumerate(gated_passages) if pk in p.source_id.lower()), None)
+                    if idx_match is not None:
+                        gated_passages.insert(0, gated_passages.pop(idx_match))
+                    else:
+                        cat_match = next((e for e in cat_entries if pk in e.source_id.lower()), None)
+                        if cat_match is not None and cat_match.source_id.upper() not in existing_up:
+                            snip = (
+                                cat_match.key_passages[0].get("text", cat_match.title)
+                                if cat_match.key_passages and isinstance(cat_match.key_passages[0], dict)
+                                else cat_match.title
+                            )
+                            gated_passages.insert(
+                                0,
+                                RetrievedPassage(
+                                    source_id=cat_match.source_id,
+                                    title=cat_match.title,
+                                    domain=cat_match.specialties[0] if cat_match.specialties else "oncology",
+                                    snippet=snip,
+                                    relevance_score=9.9,
+                                    evidence_type=cat_match.source_type,
+                                ),
+                            )
+                            existing_up.add(cat_match.source_id.upper())
+            except Exception:
+                pass
+
+        if pubmed_passages:
+            pm_ids = {pm.source_id.upper() for pm in pubmed_passages}
+            non_pm = [p for p in gated_passages if p.source_id.upper() not in pm_ids]
+            keep_local = max(0, limit - len(pubmed_passages))
+            gated_passages = non_pm[:keep_local] + pubmed_passages
+
+        return gated_passages[:limit]
 
     def retrieve_pubmed_conservative_evidence(
         self,

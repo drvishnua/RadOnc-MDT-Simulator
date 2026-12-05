@@ -43,12 +43,19 @@ from app.services.ollama import (
     generate_agent_assessment,
     get_ollama_status,
 )
+from app.services.resource_guard import (
+    ResourceBudgetExceeded,
+    apply_process_cpu_cap,
+    enforce_preflight_resource_budgets,
+    get_resource_snapshot,
+)
 
 logger = logging.getLogger("radonc.agent")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    apply_process_cpu_cap()
     try:
         from app.services.evidence.store import initialize_evidence_tables, seed_curated_landmark_trials
         from app.services.evidence.sync_service import maybe_start_background_freshness_sync
@@ -109,7 +116,10 @@ async def health() -> dict[str, str]:
 
 @app.get("/api/runtime")
 async def runtime_status() -> dict[str, object]:
-    return {"ollama": await get_ollama_status()}
+    return {
+        "ollama": await get_ollama_status(),
+        "resources": get_resource_snapshot(),
+    }
 
 
 @app.get("/api/agents")
@@ -201,6 +211,10 @@ async def create_patient_simulation(
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
     try:
+        enforce_preflight_resource_budgets()
+    except ResourceBudgetExceeded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    try:
         record = run_store.create_run_for_case_version(patient_id, request.case_version_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Patient or saved case version not found.") from exc
@@ -226,6 +240,10 @@ async def assess_saved_patient_case(patient_id: str, case_version_id: str) -> di
     """Generate and persist the standalone RO-01 assessment against a saved version."""
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    try:
+        enforce_preflight_resource_budgets()
+    except ResourceBudgetExceeded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     try:
         version = run_store.require_intake_backed_case_version(patient_id, case_version_id)
     except KeyError as exc:
@@ -392,6 +410,10 @@ async def trigger_full_simulation(
     """Execute all 4 simulation rounds (R1, R2, R3, R4) sequentially on single click."""
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    try:
+        enforce_preflight_resource_budgets()
+    except ResourceBudgetExceeded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     try:
         run_store.require_run_registry_version(run_id)
         run_store.require_run_intake_provenance(run_id)
@@ -637,6 +659,10 @@ async def start_mdt_round(
     if round_is_running() or batch_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
     try:
+        enforce_preflight_resource_budgets()
+    except ResourceBudgetExceeded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    try:
         summary = run_store.create_round_job(run_id, round_number)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Simulation run or preceding round not found.") from exc
@@ -694,6 +720,10 @@ async def resume_mdt_round(
 ) -> dict[str, object]:
     if round_is_running() or batch_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    try:
+        enforce_preflight_resource_budgets()
+    except ResourceBudgetExceeded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     try:
         summary = run_store.get_round_summary(run_id, round_number)
         run_store.require_run_registry_version(run_id)

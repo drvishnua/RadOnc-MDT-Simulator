@@ -144,8 +144,12 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
     m_tok = derived_m or (provided_m.strip() if provided_m else "Mx")
     eff_group = verified_stage or derived_group or provided_group
     group_suffix = f" ({eff_group})" if eff_group else ""
-    t_disp = t_tok if str(t_tok).lower().startswith(("c", "p")) else f"c{t_tok}"
-    provisional_stage_label = verified_stage or f"{t_disp} {n_tok} {m_tok}{group_suffix}"
+    exp_pref = (raw.get("prefix_validation") or {}).get("expected_prefix") or "c"
+    t_disp = t_tok if str(t_tok).lower().startswith(("c", "p", "yc", "yp")) else f"{exp_pref}{t_tok}"
+    if not verified_stage and eff_group == "ypT0 ypN0 (pCR)":
+        provisional_stage_label = f"ypT0 ypN0 {m_tok} (pCR)"
+    else:
+        provisional_stage_label = verified_stage or f"{t_disp} {n_tok} {m_tok}{group_suffix}"
 
     findings: list[str] = []
     if raw.get("tumor_size_cm") is not None:

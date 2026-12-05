@@ -136,7 +136,14 @@ async def _generate_structured(
 
 def _compact(value: str, limit: int) -> str:
     normalized = " ".join(value.split())
-    return normalized if len(normalized) <= limit else normalized[: limit - 1].rstrip() + "…"
+    if len(normalized) <= limit:
+        return normalized
+    cut = normalized[: limit - 1]
+    last_open = cut.rfind("[")
+    last_close = cut.rfind("]")
+    if last_open > last_close:
+        cut = cut[:last_open]
+    return cut.rstrip() + "…"
 
 
 def _round_items(rows: list[dict], field: str) -> list[tuple[dict, dict]]:

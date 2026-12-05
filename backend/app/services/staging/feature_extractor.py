@@ -116,6 +116,21 @@ def extract_tumor_size_cm(text: str) -> float | None:
         cleaned,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(
+        r"\b\d+(?:\.\d{1,3})?\s{0,3}(?:cm|mm)\s+(?:from|above|below|to)\s+(?:the\s+)?(?:anal\s+verge|dentate\s+line|carina|vocal\s+cord|midline|margin)\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    for m_dim in re.finditer(
+        r"(\d+\.?\d*)\s*[x×]\s*(\d+\.?\d*)(?:\s*[x×]\s*(\d+\.?\d*))?\s*cm\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        dims = [float(g) for g in m_dim.groups() if g is not None]
+        val = max(dims)
+        if 0.1 <= val <= 40.0:
+            return val
     for pat in (
         r"(?:primary\s+(?:tumor|mass|lesion)\s*(?:measuring|size|is|of|:)?\s*)(\d+\.?\d*)\s*cm",
         r"(\d+\.?\d*)\s*cm\s*(?:primary|tumor|mass|lesion|carcinoma|adenocarcinoma|scc)",
@@ -181,7 +196,7 @@ def _extract_nodal_details(text: str, primary_laterality: str) -> dict[str, Any]
     # Global nodal negations (true N0)
     global_neg_patterns = (
         r"\b(?:c|p|yc|yp|r)?N0\b",
-        r"\b0/\d{1,3}\s*(?:positive\s+)?(?:ln|lymph\s*nodes?)\b",
+        r"\b0/\d{1,3}\s*(?:positive\s+|involved\s+)?(?:[a-z]+\s+){0,2}(?:ln|lymph\s*nodes?|nodes?)(?:\s+positive)?\b",
         r"\b(?:slnb|sentinel\s+lymph\s+node(?:\s+biopsy)?)\s+negative\b",
         r"\bno\s+(?:axillary|mediastinal|cervical|pelvic|inguinal|regional)\s+(?:ln|lymph\s*nodes?)\b",
         r"\bno\s+(?:regional\s+or\s+distant\s+)?lymphadenopathy\b",
@@ -202,8 +217,8 @@ def _extract_nodal_details(text: str, primary_laterality: str) -> dict[str, Any]
     station_neg_patterns = (
         r"\bno\s+contralateral\s+(?:mediastinal\s+)?nodes?\b",
         r"\bno\s+para[\s\-]?aortic\s+nodes?\b",
-        r"\bno\s+supraclavicular\s+nodes?\b",
-        r"\bno\s+lateral\s+pelvic\s+sidewall\s+nodes?\b",
+        r"\bno\s+(?:palpable\s+|suspicious\s+|fdg-avid\s+)?supraclavicular\s+nodes?\b",
+        r"\bno\s+lateral\s+pelvic\s+(?:sidewall\s+)?nodes?\b",
         r"\bno\s+distant\s+nodal\s+disease\b",
     )
     has_global_neg = any(re.search(p, text, re.IGNORECASE) for p in global_neg_patterns)
@@ -257,7 +272,11 @@ def _extract_nodal_details(text: str, primary_laterality: str) -> dict[str, Any]
 
     # ENE
     ene: bool | None = None
-    if re.search(r"\b(?:no|without|negative\s+for)\s+(?:radiographic\s+)?(?:extranodal\s+extension|ene|extracapsular\s+extension)\b", text, re.IGNORECASE):
+    if re.search(
+        r"\b(?:no|without|negative\s+for)\s+(?:definite\s+|clear\s+)?(?:radiographic\s+)?(?:extranodal\s+extension|ene|extracapsular\s+extension)\b",
+        text,
+        re.IGNORECASE,
+    ):
         ene = False
     elif re.search(r"\b(?:extranodal\s+extension|ene\+|extracapsular\s+extension|ene\s+present)\b", text, re.IGNORECASE):
         ene = True
@@ -282,12 +301,15 @@ def _extract_metastasis_details(text: str) -> tuple[bool | None, list[str]]:
     if not text:
         return None, []
     neg_pats = (
-        r"\bno\s+(?:[a-z\-]+\s+(?:[a-z\-]+\s+)?(?:or|and)\s+)?(?:distant\s+)?metastas(?:is|es)\b",
-        r"\bnegative\s+for\s+(?:[a-z\-]+\s+(?:[a-z\-]+\s+)?(?:or|and)\s+)?(?:distant\s+)?metastas(?:is|es)\b",
+        r"\bno\s+[^,.;\n]{1,60}?\bmetastas(?:is|es)\b",
+        r"\bnegative\s+for\s+[^,.;\n]{1,60}?\bmetastas(?:is|es)\b",
         r"\b(?:distant\s+)?metastas(?:is|es)\s*(?::|is|=)?\s*(?:absent|none|negative|no|not\s+present)\b",
         r"\bm0\b",
+        r"\b(?:c|p|yc|yp)?t[0-4][a-d]?n[0-3][a-c]?m0\b",
         r"\bnon[\s\-]?metastatic\b",
-        r"\bno\s+(?:bone|brain|hepatic|liver|pulmonary|lung)\s+metastas(?:is|es)\b",
+        r"\bdistant\s+organs?\s+(?:are\s+)?clear\b",
+        r"\b(?:contrast\s+)?mri\s+brain\s+normal\b",
+        r"\blungs?\s+clear\b",
     )
     pos_pats = (
         r"\bdistant\s+metastas(?:is|es)\b",
@@ -322,20 +344,47 @@ def _extract_prior_treatment_context(case: SyntheticCase, combined: str) -> Lite
     blob = f"{prior_list} {combined}"
     if "recurrent" in blob or "recurrence" in blob:
         return "recurrent"
-    if any(k in blob for k in ("neoadjuvant", "post-neoadjuvant", "after neoadjuvant", "yp")):
+
+    # Strip planned/desired/negated neoadjuvant phrases ("wants TNT", "for neoadjuvant", "no prior ...")
+    completed_nact_blob = re.sub(
+        r"\b(?:wants?|desires?|planned|candidate\s+for|considered\s+for|for\s+upfront|no\s+prior)\b[^.;\n]{0,60}",
+        " ",
+        blob,
+        flags=re.IGNORECASE,
+    )
+    has_completed_nact = bool(
+        re.search(
+            r"\b(?:completed\s+(?:neoadjuvant|ddac|paclitaxel|nact|nacrt|tnt)|post[\s\-]?neoadjuvant|after\s+neoadjuvant|following\s+neoadjuvant|neoadjuvant\s+(?:ddac|paclitaxel|chemotherapy)[^.;\n]{0,40}(?:followed\s+by|then))\b",
+            completed_nact_blob,
+            re.IGNORECASE,
+        )
+        or "neoadjuvant ddac" in prior_list
+        or "neoadjuvant paclitaxel" in prior_list
+        or "neoadjuvant chemotherapy" in prior_list
+        or bool(re.search(r"\b(?:yp[tnc][0-4]|pcr|pathologic\s+complete\s+response)\b", completed_nact_blob, re.IGNORECASE))
+    )
+    if has_completed_nact:
         return "post_neoadjuvant"
+
+    # Exclude diagnostic biopsies (TRUS biopsy, core biopsy, incisional/punch biopsy, FNAC/FNA) from surgical resection
+    resection_blob = re.sub(
+        r"\b(?:trus|core|punch|incisional|excisional|needle|diagnostic)\s+biops(?:y|ies)\b|\bfnac\b|\bfna\b",
+        " ",
+        blob,
+        flags=re.IGNORECASE,
+    )
     if any(
-        k in blob
+        k in resection_blob
         for k in (
-            "resected", "post-op", "postoperative", "status post", "s/p ",
+            "resected", "post-op", "postoperative",
             "lumpectomy", "mastectomy", "colectomy", "prostatectomy", "hysterectomy",
             "resection completed", "wide local excision", "total abdominal hysterectomy",
             "low anterior resection", "abdominoperineal resection", "modified radical mastectomy",
-            "breast-conserving surgery", "histopathological examination",
+            "breast-conserving surgery", "glossectomy",
         )
-    ) and "biopsy only" not in blob:
+    ) and "biopsy only" not in blob and "no prior surgery" not in blob:
         return "post_surgery"
-    if any(k in blob for k in ("treatment-naive", "treatment naive", "biopsy only", "no prior treatment", "untreated")):
+    if any(k in blob for k in ("treatment-naive", "treatment naive", "biopsy only", "no prior treatment", "no prior surgery", "no prior radiotherapy", "untreated", "trus biopsy")):
         return "treatment_naive"
     return "not_reported"
 
@@ -346,23 +395,35 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
     blob = f"{hist} {grade_field} {combined}"
 
     er: Literal["positive", "negative", "not_reported"] = "not_reported"
-    if re.search(r"\ber[\s\-]*(?:positive|pos)(?:\b|$)|(?<![a-z])er\+(?=[\s,;:/\)]|$)", blob) or "hr-positive" in blob:
+    if re.search(r"\b(?:er|estrogen\s+receptor)\b[^.;,\n]{0,25}\b(?:positive|pos)\b|(?<![a-z])er\+(?=[\s,;:/\)]|$)", blob) or "hr-positive" in blob:
         er = "positive"
-    elif re.search(r"\ber[\s\-]*(?:negative|neg)(?:\b|$)|(?<![a-z])er\-(?=[\s,;:/\)]|$)", blob) or "triple-negative" in blob:
+    elif re.search(r"\b(?:er|estrogen\s+receptor)\b[^.;,\n]{0,25}\b(?:negative|neg)\b|(?<![a-z])er\-(?=[\s,;:/\)]|$)", blob) or "triple-negative" in blob:
         er = "negative"
 
     pr: Literal["positive", "negative", "not_reported"] = "not_reported"
-    if re.search(r"\bpr[\s\-]*(?:negative|neg)(?:\b|$)|(?<![a-z])pr\-(?=[\s,;:/\)]|$)", blob) or "triple-negative" in blob:
+    if re.search(r"\b(?:pr|progesterone\s+receptor)\b[^.;,\n]{0,25}\b(?:negative|neg)\b|(?<![a-z])pr\-(?=[\s,;:/\)]|$)", blob) or "triple-negative" in blob:
         pr = "negative"
-    elif re.search(r"\bpr[\s\-]*(?:positive|pos)(?:\b|$)|(?<![a-z])pr\+(?=[\s,;:/\)]|$)", blob):
+    elif re.search(r"\b(?:pr|progesterone\s+receptor)\b[^.;,\n]{0,25}\b(?:positive|pos)\b|(?<![a-z])pr\+(?=[\s,;:/\)]|$)", blob):
         pr = "positive"
 
     her2: Literal["positive", "negative", "equivocal", "not_reported"] = "not_reported"
-    if re.search(r"\bher2[\s\-]*(?:negative|neg|0|1\+)(?:\b|$)|her2\-(?=[\s,;:/\)]|$)", blob) or "triple-negative" in blob or "ihc 0" in blob or "ihc 1+" in blob:
+    if (
+        re.search(r"\bher2\b[^.;,\n]{0,30}\b(?:negative|neg|0|1\+)\b|her2\-(?=[\s,;:/\)]|$)", blob)
+        or "triple-negative" in blob
+        or "ihc 0" in blob
+        or "ihc 1+" in blob
+        or "immunohistochemistry 0" in blob
+        or "immunohistochemistry 1+" in blob
+    ):
         her2 = "negative"
-    elif re.search(r"\bher2[\s\-]*(?:positive|pos|3\+)(?:\b|$)|her2\+(?=[\s,;:/\)]|$)", blob) or "ihc 3+" in blob or "fish+" in blob:
+    elif (
+        re.search(r"\bher2\b[^.;,\n]{0,30}\b(?:positive|pos|3\+)\b|her2\+(?=[\s,;:/\)]|$)", blob)
+        or "ihc 3+" in blob
+        or "immunohistochemistry 3+" in blob
+        or "fish+" in blob
+    ):
         her2 = "positive"
-    elif "her2 equivocal" in blob or "ihc 2+" in blob:
+    elif "her2 equivocal" in blob or "ihc 2+" in blob or "immunohistochemistry 2+" in blob:
         her2 = "equivocal"
 
     grade: Literal["G1", "G2", "G3", "G4", "not_reported"] = "not_reported"
@@ -510,15 +571,15 @@ def _extract_biomarkers(case: SyntheticCase, combined: str) -> StagingBiomarkers
     mrf: Literal["involved", "threatened", "clear", "not_reported"] = "not_reported"
     if re.search(r"\bmrf\s*(?:involved|positive|\+)\b|\bmesorectal\s+fascia\s+(?:involved|invaded)\b", blob):
         mrf = "involved"
-    elif re.search(r"\bmrf\s*(?:threatened|close)\b", blob):
+    elif re.search(r"\bmrf\s*(?:threatened|close)\b|\bmesorectal\s+fascia\s+(?:threatened|close)\b", blob):
         mrf = "threatened"
     elif re.search(r"\bmrf\s*(?:clear|negative|uninvolved|free)\b|\bmesorectal\s+fascia\s+(?:clear|intact)\b", blob):
         mrf = "clear"
 
     emvi: Literal["positive", "negative", "not_reported"] = "not_reported"
-    if re.search(r"\bemvi\s*(?:positive|\+|present)\b", blob):
+    if re.search(r"\bemvi\s*(?:positive|\+|present)\b|\bemvi\+", blob):
         emvi = "positive"
-    elif re.search(r"\bemvi\s*(?:negative|\-|absent)\b", blob):
+    elif re.search(r"\bemvi\s*(?:negative|\-|absent)\b|\bemvi\-", blob):
         emvi = "negative"
 
     return StagingBiomarkers(
@@ -575,7 +636,7 @@ def extract_features_deterministic(case: SyntheticCase) -> StagingFeaturePayload
     workup_completed = {
         "pet_ct": any(k in combined for k in ("pet-ct", "pet/ct", "fdg-pet", "psma pet")),
         "brain_mri": "brain mri" in combined or "mri brain" in combined,
-        "pelvic_mri": "pelvic mri" in combined or "mri pelvis" in combined or "multiparametric pelvic mri" in combined or "rectal mri" in combined,
+        "pelvic_mri": bool(re.search(r"\b(?:rectal\s+mri|pelvic\s+mri|mri\s+pelvis|mri\s+rectum|multiparametric\s+pelvic\s+mri|mesorectal\s+fascia|mrf|emvi|\d+\s*mm\s+emi)\b", combined)),
         "ct_chest": "ct chest" in combined or "chest ct" in combined,
         "cect": "contrast-enhanced ct" in combined or "cect" in combined,
         "ultrasound": "ultrasound" in combined,

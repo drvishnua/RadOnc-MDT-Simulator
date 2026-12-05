@@ -14,7 +14,7 @@ from app.services.intake.safety_flags import detect_safety_flags
 from app.services.staging.clinical_normalizer import normalize_clinical_text
 
 _AGE_RE = re.compile(
-    r"\b(\d{1,3})\s{0,2}(?:-|\s)?(?:year|yr)s?[ -]old\b|\b(\d{1,2})\s{0,1}(?:M|F)\b",
+    r"\b(\d{1,3})\s{0,2}(?:-|\s)?(?:year|yr)s?[ -]old\b|\b(\d{1,2})\s*/?\s*(?:M|F)\b",
     re.IGNORECASE,
 )
 _ECOG_RE = re.compile(r"\becog\s{0,2}(?:ps|performance\s{1,2}status)?\s{0,2}[:=]?\s{0,2}([0-4])\b", re.IGNORECASE)
@@ -28,7 +28,7 @@ _ALLERGY_POS_RE = re.compile(
     re.IGNORECASE,
 )
 _PRIOR_TX_NEG_RE = re.compile(
-    r"\b(?:no\s+prior\s+(?:cancer[- ]directed\s+)?(?:treatment|rt|radiotherapy|radiation)|treatment[- ]naive|untreated)\b",
+    r"\b(?:no\s+prior\s+(?:[^.;\n]{0,50}\b)?(?:treatment|rt|radiotherapy|radiation|surgery|chemotherapy))\b|\b(?:no\s+prior\s+(?:cancer[- ]directed\s+)?(?:treatment|rt|radiotherapy|radiation)|treatment[- ]naive|untreated)\b",
     re.IGNORECASE,
 )
 _COMORB_NEG_RE = re.compile(
@@ -46,7 +46,6 @@ _SITE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("colon", "Colon"),
     ("colorectal", "Colorectal"),
     ("cervix", "Cervix"),
-    ("cervical", "Cervix"),
     ("endometrium", "Endometrium"),
     ("endometrial", "Endometrium"),
     ("prostate", "Prostate"),
@@ -54,6 +53,7 @@ _SITE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("tonsil", "Oropharynx (Tonsil)"),
     ("base of tongue", "Oropharynx (Base of Tongue)"),
     ("oral cavity", "Oral Cavity"),
+    ("oral tongue", "Oral Cavity (Tongue)"),
     ("tongue", "Oral Cavity (Tongue)"),
     ("larynx", "Larynx"),
     ("esophagus", "Esophagus"),
@@ -66,6 +66,20 @@ _SITE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("neuroblastoma", "Neuroblastoma"),
     ("bladder", "Urinary Bladder"),
     ("kidney", "Kidney (RCC)"),
+)
+
+_CERVICAL_NODE_RE = re.compile(
+    r"\bcervical\s+(?:level\s+[ivx1-6]+|lymph\s+nodes?|nodes?|adenopathy|lymphadenopathy)\b",
+    re.IGNORECASE,
+)
+_CERVIX_PRIMARY_RE = re.compile(
+    r"\b(?:cervix|cervical\s+(?:growth|mass|lesion|biopsy|tumor|carcinoma|cancer|malignancy))\b",
+    re.IGNORECASE,
+)
+_NEG_CLAUSE_RE = re.compile(
+    r"\b(?:no|without|negative\s+for|free\s+of|clear\s+of|absence\s+of)\s+[^,.;\n]{1,90}"
+    r"|\b[a-z0-9\s/-]{1,45}\s+(?:is|are|was|were)?\s*(?:free|clear|normal|unremarkable)\b",
+    re.IGNORECASE,
 )
 
 _HISTOLOGY_PATTERNS: tuple[str, ...] = (
@@ -88,12 +102,15 @@ _COMORBIDITY_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\b(?:coronary\s+artery\s+disease|cad|ihd)\b", "Coronary artery disease"),
     (r"\b(?:chronic\s+kidney\s+disease|ckd)\b", "Chronic kidney disease"),
     (r"\b(?:copd|chronic\s+obstructive\s+pulmonary\s+disease)\b", "COPD"),
-    (r"\bhypothyroidism\b", "Hypothyroidism"),
+    (r"\bhypothyroid(?:ism)?\b", "Hypothyroidism"),
 )
 
 _MED_KEYWORDS: tuple[str, ...] = (
     "metformin",
+    "glimepiride",
+    "vildagliptin",
     "amlodipine",
+    "ramipril",
     "aspirin",
     "atorvastatin",
     "insulin",
@@ -102,16 +119,22 @@ _MED_KEYWORDS: tuple[str, ...] = (
     "warfarin",
     "clopidogrel",
     "telmisartan",
+    "tiotropium",
+    "tamsulosin",
+    "levothyroxine",
 )
 
 _PRIOR_TX_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("wide local excision", "Wide local excision"),
     ("modified radical mastectomy", "Modified radical mastectomy"),
     ("breast-conserving surgery", "Breast-conserving surgery"),
+    ("sentinel lymph node biopsy", "Sentinel lymph node biopsy"),
     ("total abdominal hysterectomy", "Total abdominal hysterectomy"),
     ("low anterior resection", "Low anterior resection"),
     ("abdominoperineal resection", "Abdominoperineal resection"),
     ("neoadjuvant chemotherapy", "Neoadjuvant chemotherapy"),
+    ("dose-dense ac", "Neoadjuvant ddAC chemotherapy"),
+    ("paclitaxel", "Neoadjuvant paclitaxel"),
     ("prior radiotherapy", "Prior radiotherapy"),
     ("previous radiotherapy", "Prior radiotherapy"),
     ("prior radiation", "Prior radiotherapy"),
@@ -119,7 +142,11 @@ _PRIOR_TX_KEYWORDS: tuple[tuple[str, str], ...] = (
 
 _GOAL_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("organ preservation", "Organ preservation"),
+    ("watch-and-wait", "Watch-and-Wait / non-operative organ preservation"),
+    ("avoid permanent stoma", "Avoid permanent stoma"),
+    ("avoid colostomy", "Avoid permanent stoma"),
     ("breast conservation", "Breast conservation"),
+    ("total neoadjuvant", "Total neoadjuvant therapy (TNT)"),
     ("curative", "Curative-intent therapy"),
     ("symptom palliation", "Symptom palliation"),
     ("palliative", "Symptom control / palliation"),
@@ -209,21 +236,39 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         field_states["age_years"] = "not_reported"
 
     # 2. Sex at birth
-    if re.search(r"\bfemale\b|\bwoman\b|\b\d{1,2}F\b", normalized_text, re.IGNORECASE):
+    if re.search(r"\bfemale\b|\bwoman\b|\b\d{1,2}\s*/?\s*F\b", normalized_text, re.IGNORECASE):
         extracted["sex_at_birth"] = "Female"
         field_states["sex_at_birth"] = "present"
-    elif re.search(r"\bmale\b|\bman\b|\b\d{1,2}M\b", normalized_text, re.IGNORECASE):
+    elif re.search(r"\bmale\b|\bman\b|\b\d{1,2}\s*/?\s*M\b", normalized_text, re.IGNORECASE):
         extracted["sex_at_birth"] = "Male"
         field_states["sex_at_birth"] = "present"
     else:
         field_states["sex_at_birth"] = "not_reported"
 
-    # 3. Primary site
-    site_found: str | None = None
-    for kw, canonical in _SITE_PATTERNS:
-        if re.search(rf"\b{re.escape(kw)}\b", low):
-            site_found = canonical
-            break
+    # 3. Primary site (negation-aware, biopsy/HPE-anchored, cervical node disambiguated)
+    def _match_site(snippet: str) -> str | None:
+        cleaned = _CERVICAL_NODE_RE.sub(" ", snippet)
+        cleaned = _NEG_CLAUSE_RE.sub(" ", cleaned).lower()
+        if _CERVIX_PRIMARY_RE.search(cleaned):
+            return "Cervix"
+        for kw, canonical in _SITE_PATTERNS:
+            if re.search(rf"\b{re.escape(kw)}\b", cleaned):
+                return canonical
+        return None
+
+    raw_clauses = [c.strip() for c in re.split(r"(?<!\d)\.(?!\d)|[;\n]+", normalized_text) if c.strip()]
+    primary_clauses = [
+        c
+        for c in raw_clauses
+        if re.search(
+            r"\b(?:biopsy|histopathological|hpe|primary|ulceroproliferative|mass|lesion|growth|tumor|carcinoma|adenocarcinoma|squamous)\b",
+            c,
+            re.IGNORECASE,
+        )
+    ]
+    site_found = _match_site(" . ".join(primary_clauses)) if primary_clauses else None
+    if not site_found:
+        site_found = _match_site(normalized_text)
     if site_found:
         extracted["primary_site"] = site_found
         field_states["primary_site"] = "present"
@@ -255,12 +300,13 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         field_states["performance_status"] = "not_reported"
         field_states["performance_status_scale"] = "not_reported"
 
-    # 6. Comorbidities
-    comorbs = [label for pat, label in _COMORBIDITY_PATTERNS if re.search(pat, low)]
+    # 6. Comorbidities (clause-level negation aware)
+    comorb_text = _NEG_CLAUSE_RE.sub(" ", low)
+    comorbs = [label for pat, label in _COMORBIDITY_PATTERNS if re.search(pat, comorb_text)]
     if comorbs:
         extracted["relevant_comorbidities"] = comorbs
         field_states["relevant_comorbidities"] = "present"
-    elif _COMORB_NEG_RE.search(low):
+    elif _COMORB_NEG_RE.search(low) or re.search(r"\bno\s+(?:dm|diabetes|htn|shtn|hypertension)\b", low):
         extracted["relevant_comorbidities"] = []
         field_states["relevant_comorbidities"] = "confirmed_absent"
     else:
@@ -286,40 +332,156 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         else:
             field_states["known_allergies"] = "not_reported"
 
-    # 9. Prior treatment
-    if _PRIOR_TX_NEG_RE.search(low):
+    # 9. Prior treatment (strip negated clauses before matching positive keywords)
+    ptx_positive_text = re.sub(
+        r"\b(?:no\s+prior|without\s+prior|never\s+received|denies\s+prior|rt[\s-]?naive|radiation[\s-]?naive)\b[^.;\n]{0,80}",
+        " ",
+        low,
+        flags=re.IGNORECASE,
+    )
+    ptx = [label for kw, label in _PRIOR_TX_KEYWORDS if kw in ptx_positive_text]
+    if ptx:
+        extracted["prior_treatment"] = list(dict.fromkeys(ptx))
+        field_states["prior_treatment"] = "present"
+    elif _PRIOR_TX_NEG_RE.search(low):
         extracted["prior_treatment"] = []
         field_states["prior_treatment"] = "confirmed_absent"
     else:
-        ptx = [label for kw, label in _PRIOR_TX_KEYWORDS if kw in low]
-        if ptx:
-            extracted["prior_treatment"] = list(dict.fromkeys(ptx))
-            field_states["prior_treatment"] = "present"
-        else:
-            field_states["prior_treatment"] = "not_reported"
+        field_states["prior_treatment"] = "not_reported"
 
     # 10. Patient goals & willingness
     goals = [label for kw, label in _GOAL_KEYWORDS if kw in low]
+    for pat, label in (
+        (r"\bfears?\s+losing\s+speech\b|\bspeech(?:\s+and|\s*/)\s*swallowing\b|\bpreserve\s+speech\b", "Preserve speech and swallowing function"),
+        (r"\bprefers?\s+(?:5-fx|five-fraction)?\s*sbrt\b", "Prefers 5-fraction SBRT"),
+        (r"\banxious\s+about\s+cardiac\b", "Minimize cardiac toxicity"),
+        (r"\banxious\s+about\s+lymphedema\b", "Minimize lymphedema risk"),
+    ):
+        if re.search(pat, low, re.IGNORECASE):
+            goals.append(label)
+    goals = list(dict.fromkeys(goals))
     if goals:
         extracted["patient_goals"] = goals
         field_states["patient_goals"] = "present"
     else:
+        extracted["patient_goals"] = []
         field_states["patient_goals"] = "not_reported"
 
-    # 11. Imaging & pathology snippets
-    sentences = [s.strip() for s in re.split(r"[.;\n]+", normalized_text) if s.strip()]
-    img_s = [s for s in sentences if re.search(r"\b(?:mri|ct|pet-ct|ultrasound|scan|imaging)\b", s, re.IGNORECASE)]
-    path_s = [s for s in sentences if re.search(r"\b(?:histopathological|biopsy|carcinoma|grade|er\+|pr\+|her2|p16|ki-67)\b", s, re.IGNORECASE)]
+    # 11. Imaging & pathology snippets (decimal-safe sentence splitting; preserve semicolons)
+    sentences = [s.strip() for s in re.split(r"(?<!\d)\.(?!\d)|\n+", normalized_text) if s.strip()]
+    img_s = [
+        s
+        for s in sentences
+        if re.search(r"\b(?:mri|ct|cect|pet-ct|psma|ultrasound|scan|imaging|cxr)\b", s, re.IGNORECASE)
+    ]
+    path_s = [
+        s
+        for s in sentences
+        if re.search(
+            r"\b(?:histopathological|biopsy|carcinoma|adenocarcinoma|grade|er\b|pr\b|her2|p16|ki-67|egfr|alk|ros1|pd-l1|pmmr|mss|gleason)\b",
+            s,
+            re.IGNORECASE,
+        )
+    ]
     if img_s:
-        extracted["imaging_summary"] = "; ".join(img_s[:3])
+        extracted["imaging_summary"] = ". ".join(img_s[:3])
         field_states["imaging_summary"] = "present"
     else:
         field_states["imaging_summary"] = "not_reported"
     if path_s:
-        extracted["pathology_summary"] = "; ".join(path_s[:3])
+        extracted["pathology_summary"] = ". ".join(path_s[:3])
         field_states["pathology_summary"] = "present"
     else:
         field_states["pathology_summary"] = "not_reported"
+
+    # 12. Biomarkers list (with explicit positive/negative polarity)
+    bm_list: list[str] = []
+    if re.search(r"\b(?:er|estrogen\s+receptor)\s*(?:\d{1,3}%\s*)?(?:positive|\+)", normalized_text, re.IGNORECASE):
+        bm_list.append("ER: positive")
+    elif re.search(r"\b(?:er|estrogen\s+receptor)\s*(?:negative|\-)", normalized_text, re.IGNORECASE):
+        bm_list.append("ER: negative")
+
+    if re.search(r"\b(?:pr|progesterone\s+receptor)\s*(?:\d{1,3}%\s*)?(?:positive|\+)", normalized_text, re.IGNORECASE):
+        bm_list.append("PR: positive")
+    elif re.search(r"\b(?:pr|progesterone\s+receptor)\s*(?:negative|\-)", normalized_text, re.IGNORECASE):
+        bm_list.append("PR: negative")
+
+    if re.search(r"\bher2\s*(?:(?:ihc|immunohistochemistry)\s*)?(?:1\+|0|negative|-)(?:\s*\(negative\))?", normalized_text, re.IGNORECASE):
+        bm_list.append("HER2: negative")
+    elif re.search(r"\bher2\s*(?:(?:ihc|immunohistochemistry)\s*)?(?:3\+|positive|\+)", normalized_text, re.IGNORECASE):
+        bm_list.append("HER2: positive")
+
+    if re.search(r"\begfr\s+exon\s*19\s+deletion", normalized_text, re.IGNORECASE):
+        bm_list.append("EGFR exon 19 deletion: positive")
+    elif re.search(r"\begfr\s+(?:negative|wildtype|wild-type)", normalized_text, re.IGNORECASE):
+        bm_list.append("EGFR: negative")
+
+    if re.search(r"\balk\s*(?:rearrangement\s*)?(?:negative|non-rearranged|-)", normalized_text, re.IGNORECASE) or re.search(r"\balk\s*(?:and|&|/)\s*ros1\s+(?:negative|non-rearranged|-)", normalized_text, re.IGNORECASE):
+        bm_list.append("ALK: negative")
+    elif re.search(r"\balk\s*(?:positive|rearranged|\+)", normalized_text, re.IGNORECASE):
+        bm_list.append("ALK: positive")
+
+    if re.search(r"\bros1\s*(?:negative|-)", normalized_text, re.IGNORECASE) or re.search(r"\balk\s*(?:and|&|/)\s*ros1\s+(?:negative|non-rearranged|-)", normalized_text, re.IGNORECASE):
+        bm_list.append("ROS1: negative")
+    elif re.search(r"\bros1\s*(?:positive|\+)", normalized_text, re.IGNORECASE):
+        bm_list.append("ROS1: positive")
+
+    m_pdl1 = re.search(r"\bpd[\s-]?l1\s*(?:tps\s*)?(\d{1,3}%)", normalized_text, re.IGNORECASE)
+    if m_pdl1:
+        bm_list.append(f"PD-L1 TPS: {m_pdl1.group(1)}")
+
+    for pat, label in (
+        (r"\bki[\s-]?67\s*\d{1,3}%", "Ki-67"),
+        (r"\bpmmr\s*/?\s*mss\b|\bmss\b", "pMMR/MSS"),
+        (r"\bp16\s*(?:positive|\+)", "p16: positive"),
+        (r"\bgleason\s*\d\s*\+\s*\d", "Gleason"),
+    ):
+        m_bm = re.search(pat, normalized_text, re.IGNORECASE)
+        if m_bm:
+            bm_list.append(m_bm.group(0).strip() if label in ("Ki-67", "Gleason") else label)
+    if bm_list:
+        extracted["biomarkers"] = list(dict.fromkeys(bm_list))
+        field_states["biomarkers"] = "present"
+
+    # 13. Social context / SDOH (occupation, travel distance, insurance, financial constraints)
+    social_items: list[str] = []
+    for pat in (
+        r"\b(?:lives|resides|travels?)\s+\d{1,4}\s*km\b[^.;\n]{0,60}",
+        r"\b\d{1,4}\s*km\s+(?:away|from\s+(?:the\s+)?(?:center|hospital|clinic))\b[^.;\n]{0,50}",
+        r"\b(?:cmchis|ayushman\s+bharat|pmjay|esi|cghs|insurance|insured|uninsured|out-of-pocket)\b[^.;\n]{0,70}",
+        r"\b(?:occupation|works\s+as|retired|farmer|teacher|driver|daily\s+wage|homemaker|clerk|engineer)\b[^.;\n]{0,50}",
+    ):
+        for m_soc in re.finditer(pat, raw_text, re.IGNORECASE):
+            social_items.append(m_soc.group(0).strip())
+    if social_items:
+        extracted["social_context"] = list(dict.fromkeys(social_items))
+        field_states["social_context"] = "present"
+    else:
+        field_states["social_context"] = "not_reported"
+
+    # 14. Relevant investigations / labs (Hb, Cr, CrCl, HbA1c, LVEF, FEV1, DLCO, PSA, CEA, IPSS, PSMA PET-CT, MRI brain)
+    inv_items: list[str] = []
+    for pat in (
+        r"\b(?:hb|hemoglobin)\s*(?:is|of|:|=)?\s*\d{1,2}(?:\.\d+)?\s*(?:g/dl|g%)?",
+        r"\b(?:creatinine|s\.?\s*cr|cr)\s*(?:is|of|:|=)?\s*\d+(?:\.\d+)?\s*(?:mg/dl)?",
+        r"\b(?:crcl|creatinine\s+clearance|egfr)\s*(?:is|of|:|=)?\s*\d{1,3}(?:\.\d+)?\s*(?:ml/min(?:/1\.73\s*m2)?)?",
+        r"\bhba1c\s*(?:is|of|:|=)?\s*\d{1,2}(?:\.\d+)?\s*%?",
+        r"\blvef\s*(?:is|of|:|=)?\s*\d{2,3}\s*%",
+        r"\bfev1\s*(?:is|of|:|=)?\s*\d{1,3}(?:\.\d+)?\s*(?:%|l)",
+        r"\bdlco\s*(?:is|of|:|=)?\s*\d{1,3}(?:\.\d+)?\s*%",
+        r"\bpsa\s*(?:is|of|:|=)?\s*\d{1,4}(?:\.\d+)?\s*(?:ng/ml)?",
+        r"\bcea\s*(?:is|of|:|=)?\s*\d{1,4}(?:\.\d+)?\s*(?:ng/ml)?",
+        r"\bipss\s*(?:score\s*)?(?:is|of|:|=)?\s*\d{1,2}",
+        r"\bpsma\s+pet[\s/-]?ct\b[^.;\n]{0,60}",
+        r"\b(?:mri\s+brain|brain\s+mri)\b[^.;\n]{0,60}",
+    ):
+        for m_inv in re.finditer(pat, normalized_text, re.IGNORECASE):
+            inv_items.append(m_inv.group(0).strip())
+    if inv_items:
+        extracted["relevant_investigations"] = list(dict.fromkeys(inv_items))
+        field_states["relevant_investigations"] = "present"
+    else:
+        field_states["relevant_investigations"] = "not_reported"
 
     extraction_method = "deterministic"
     if use_llm:
@@ -341,11 +503,18 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
             "histology": extracted.get("histology"),
             "performance_status": extracted.get("performance_status"),
             "performance_status_scale": extracted.get("performance_status_scale"),
+            "relevant_comorbidities": extracted.get("relevant_comorbidities") or [],
+            "current_medications": extracted.get("current_medications") or [],
+            "prior_treatment": extracted.get("prior_treatment") or [],
+            "imaging_summary": extracted.get("imaging_summary"),
+            "pathology_summary": extracted.get("pathology_summary"),
             "relevant_comorbidities": extracted.get("relevant_comorbidities", []),
             "current_medications": extracted.get("current_medications", []),
             "known_allergies": extracted.get("known_allergies", []),
             "prior_treatment": extracted.get("prior_treatment", []),
             "patient_goals": extracted.get("patient_goals", []),
+            "social_context": extracted.get("social_context", []),
+            "relevant_investigations": extracted.get("relevant_investigations", []),
             "imaging_summary": extracted.get("imaging_summary"),
             "pathology_summary": extracted.get("pathology_summary"),
         }

@@ -6,7 +6,7 @@ import re
 from app.schemas import SyntheticCase
 
 _PRIOR_RT_NEG_RE = re.compile(
-    r"\b(?:no\s+prior\s+(?:rt|radiotherapy|radiation)|rt[\s-]?naive|radiation[\s-]?naive|never\s+received\s+(?:rt|radiation|radiotherapy))\b",
+    r"\b(?:no\s+prior\s+(?:[a-z0-9,\s/-]{0,40}\b)?(?:rt|radiotherapy|radiation)|rt[\s-]?naive|radiation[\s-]?naive|never\s+received\s+(?:[a-z0-9,\s/-]{0,40}\b)?(?:rt|radiation|radiotherapy))\b",
     re.IGNORECASE,
 )
 _PRIOR_RT_POS_RE = re.compile(
@@ -91,11 +91,23 @@ def detect_safety_flags(case: SyntheticCase, normalized_text: str) -> list[dict[
     # 3. CIED_PACEMAKER_ICD
     cied_stripped = _CIED_NEG_RE.sub(" ", combined)
     if _CIED_POS_RE.search(cied_stripped):
+        is_pelvic_target = any(k in site_l for k in ("prostate", "pelv", "rect", "cervix", "bladder", "endometri", "anal"))
+        remote_note = (
+            " Note: a thoracic pacemaker is anatomically remote (>10-15 cm) from pelvic/prostate targets, "
+            "keeping scatter dose low with proper field geometry."
+            if is_pelvic_target
+            else ""
+        )
         flags.append({
             "code": "CIED_PACEMAKER_ICD",
             "severity": "high",
             "title": "Cardiac Implantable Electronic Device (CIED)",
-            "detail": "Pacemaker/ICD/CRT-D detected; AAPM TG-203 CIED dose limits, beam energy, and cardiology monitoring apply.",
+            "detail": (
+                "Pacemaker/ICD/CRT-D detected; mandatory AAPM TG-203 physics rules apply: "
+                "beam energy <= 6-10 MV (avoid neutron-producing >= 15 MV), cumulative CIED dose < 2 Gy, "
+                "and pre-/post-RT cardiology/EP device interrogation protocol."
+                + remote_note
+            ),
             "domain": "comorbidity_and_medications",
         })
 
@@ -120,6 +132,29 @@ def detect_safety_flags(case: SyntheticCase, normalized_text: str) -> list[dict[
             "detail": "Renal, hepatic, cardiac, or pulmonary dysfunction detected; cisplatin/chemo eligibility and OAR tolerances require review.",
             "domain": "comorbidity_and_medications",
         })
+
+    # 5b. RADIONCOLOGY_ANEMIA_OPTIMIZATION (Hb < 10.5 g/dL)
+    for m_hb in re.finditer(
+        r"\b(?:hb|hemoglobin)\s*(?:is|of|:|=)?\s*(\d{1,2}(?:\.\d+)?)\s*(?:g/dl|g%)?\b",
+        combined,
+        re.IGNORECASE,
+    ):
+        try:
+            hb_val = float(m_hb.group(1))
+        except ValueError:
+            continue
+        if 2.0 <= hb_val < 10.5:
+            flags.append({
+                "code": "RADIONCOLOGY_ANEMIA_OPTIMIZATION",
+                "severity": "high",
+                "title": "Anemia Optimization Prior to Definitive RT/CRT",
+                "detail": (
+                    f"Documented anemia (Hb {m_hb.group(1)} g/dL < 10.5 g/dL) — correct prior to and during definitive RT/CRT "
+                    "(target Hb >= 10-11 g/dL via iron/transfusion per institutional protocol) to prevent tumor hypoxia-mediated radioresistance."
+                ),
+                "domain": "labs_and_fitness",
+            })
+            break
 
     # 6. ANATOMICAL_SEX_MISMATCH
     if sex_l == "female" and any(k in site_l for k in _MALE_ONLY_SITES):

@@ -101,6 +101,49 @@ async function readApiError(res: Response, fallback: string): Promise<string> {
   }
 }
 
+const ACTIVE_RUN_SESSION_KEY = "radonc_vmdt_active_run_v1";
+
+interface ActiveRunMeta {
+  runId: string;
+  status: "running" | "paused";
+  activeRound: 1 | 2 | 3 | 4;
+  activeSpeakerId: string | null;
+  completedCount: number;
+  totalCount: number;
+  patientId?: string | null;
+  caseVersionId?: string | null;
+  patientName?: string;
+  ageSex?: string;
+  primarySite?: string;
+  diagnosis?: string;
+  stage?: string;
+  createdAt?: string;
+  caseSnapshot?: Record<string, unknown>;
+}
+
+function loadActiveRunSession(): ActiveRunMeta | null {
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_RUN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveRunMeta;
+    return parsed?.runId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveRunSession(meta: ActiveRunMeta | null): void {
+  try {
+    if (meta) {
+      window.sessionStorage.setItem(ACTIVE_RUN_SESSION_KEY, JSON.stringify(meta));
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_RUN_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function App() {
   const { resolvedTheme, setThemeMode, toggleTheme } = useVmdtTheme();
 
@@ -137,6 +180,8 @@ export function App() {
   const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
   const [isScanningAudit, setIsScanningAudit] = useState(false);
   const [activeIntakeSession, setActiveIntakeSession] = useState<IntakeSessionState | null>(null);
+  const [activePatientId, setActivePatientId] = useState<string | null>(null);
+  const [activeCaseVersionId, setActiveCaseVersionId] = useState<string | null>(null);
   const [intakeBusy, setIntakeBusy] = useState(false);
 
   // Page 4 real simulation state
@@ -159,9 +204,16 @@ export function App() {
   );
 
   const pollTimerRef = useRef<number | null>(null);
-  const activeRunIdRef = useRef<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(loadActiveRunSession()?.runId ?? null);
   const archivedRunIdsRef = useRef<Set<string>>(new Set());
   const lastAutoRoundRef = useRef<number>(1);
+  const [activeRunMeta, setActiveRunMeta] = useState<ActiveRunMeta | null>(() =>
+    loadActiveRunSession(),
+  );
+
+  useEffect(() => {
+    saveActiveRunSession(activeRunMeta);
+  }, [activeRunMeta]);
 
   useEffect(() => {
     try {
@@ -195,6 +247,124 @@ export function App() {
     }
   }, [form]);
 
+  type BackendPatientSummary = {
+    patient_id: string;
+    patient_identifier?: string | null;
+    patient_name: string;
+    age_years?: number | null;
+    stage_group?: string | null;
+    created_at: string;
+    updated_at?: string;
+    latest_run_status?: string;
+    latest_case_version_id?: string | null;
+    scenario_title?: string;
+    case_snapshot?: Record<string, unknown> | null;
+  };
+
+  const mapBackendStatus = (raw?: string): ArchivedCase["status"] => {
+    if (raw === "running" || raw === "queued") return "Running";
+    if (raw === "paused") return "Paused";
+    if (raw === "failed") return "Failed";
+    if (raw === "stopped") return "Stopped Early";
+    if (raw === "completed" || raw === "completed_with_errors") return "Completed";
+    return "Pre-MDT Saved";
+  };
+
+  const formatBackendPatientAsCase = useCallback((p: BackendPatientSummary): ArchivedCase => {
+    const snap = p.case_snapshot ?? {};
+    const mappedStatus = mapBackendStatus(p.latest_run_status);
+    const sexRaw = String(snap.sex_at_birth || snap.sex || "").trim();
+    const sexShort = sexRaw.toUpperCase().startsWith("F")
+      ? "F"
+      : sexRaw.toUpperCase().startsWith("M")
+        ? "M"
+        : sexRaw || "N/A";
+    const ageStr = p.age_years ?? (snap.age_years as number | string | undefined) ?? "N/A";
+    const stageStr =
+      p.stage_group ||
+      String(snap.stage_group || "").trim() ||
+      [snap.clinical_t_stage, snap.clinical_n_stage, snap.clinical_m_stage].filter(Boolean).join(" ") ||
+      "Pending";
+    return {
+      id: mappedStatus === "Pre-MDT Saved" ? `pre-${p.patient_id}` : `pat-${p.patient_id}`,
+      caseCode: p.patient_identifier || p.patient_id.slice(0, 10),
+      patientName: p.patient_name || p.scenario_title || "Unknown Patient",
+      ageSex: `${ageStr}${sexShort && sexShort !== "N/A" ? sexShort : " / N/A"}`,
+      primarySite: String(snap.primary_site || "Unassigned"),
+      diagnosis: String(snap.histology || p.scenario_title || "Oncology Case"),
+      stage: stageStr,
+      status: mappedStatus,
+      patientId: p.patient_id,
+      caseVersionId: p.latest_case_version_id ?? null,
+      consensusPercent: mappedStatus === "Completed" ? 85 : 0,
+      createdAt: (p.updated_at || p.created_at).slice(0, 16).replace("T", " "),
+      primaryRecommendation:
+        mappedStatus === "Pre-MDT Saved"
+          ? "Pre-MDT intake saved. Resume case to run STG-00 and 4-round MDT."
+          : mappedStatus === "Running" || mappedStatus === "Paused"
+            ? "MDT simulation currently in progress across 38 oncology specialists."
+            : mappedStatus === "Failed"
+              ? "Simulation run encountered an error. Review or clone & re-run."
+              : "MDT simulation recorded in backend registry. Open Decision or Review Transcript.",
+      clinicalRationale: [],
+      followUpPlan: [],
+      dissentingViews: [],
+      radiationPlan: mappedStatus === "Pre-MDT Saved" ? "Pending MDT" : "See MDT transcript",
+      systemicPlan: mappedStatus === "Pre-MDT Saved" ? "Pending MDT" : "See MDT transcript",
+      surgicalPlan: mappedStatus === "Pre-MDT Saved" ? "Pending MDT" : "See MDT transcript",
+      evidenceSummary:
+        mappedStatus === "Pre-MDT Saved"
+          ? "Pre-MDT saved in backend registry."
+          : "Synced from backend patient registry.",
+      specialtyWeighting: [],
+      participatingAgents: [],
+      caseSnapshot: snap,
+    };
+  }, []);
+
+  const mergeBackendPatientsIntoArchive = useCallback(
+    (backendPatients: BackendPatientSummary[]) => {
+      if (!backendPatients.length) return;
+      setArchivedCases((prev) => {
+        const next = [...prev];
+        for (const p of backendPatients) {
+          const incoming = formatBackendPatientAsCase(p);
+          const idxByPatient = next.findIndex(
+            (c) => c.patientId === p.patient_id || c.id === `pre-${p.patient_id}` || c.id === `pat-${p.patient_id}`,
+          );
+          if (idxByPatient === -1) {
+            next.unshift(incoming);
+          } else {
+            const existing = next[idxByPatient];
+            // Preserve richer completed report if already archived for this patient with same status
+            if (existing.status === "Completed" && incoming.status === "Completed" && existing.chairReport) {
+              continue;
+            }
+            if (existing.status !== incoming.status) {
+              next[idxByPatient] = {
+                ...existing,
+                id: incoming.id,
+                status: incoming.status,
+                patientName: incoming.patientName,
+                ageSex: incoming.ageSex,
+                primarySite: incoming.primarySite,
+                diagnosis: incoming.diagnosis,
+                stage: incoming.stage,
+                createdAt: incoming.createdAt,
+                primaryRecommendation:
+                  existing.chairReport || existing.participatingAgents.length > 0
+                    ? existing.primaryRecommendation
+                    : incoming.primaryRecommendation,
+              };
+            }
+          }
+        }
+        return next;
+      });
+    },
+    [formatBackendPatientAsCase],
+  );
+
   // Fetch live 38 agents, Ollama runtime & any active run on startup
   useEffect(() => {
     let active = true;
@@ -202,9 +372,14 @@ export function App() {
       fetch(`${API_BASE}/api/agents`).then((r) => (r.ok ? r.json() : null)),
       fetch(`${API_BASE}/api/runtime`).then((r) => (r.ok ? r.json() : null)),
       fetch(`${API_BASE}/api/runs/active`).then((r) => (r.ok ? r.json() : null)),
+      fetch(`${API_BASE}/api/patients`).then((r) => (r.ok ? r.json() : null)),
     ])
-      .then(([agentsRes, runtimeRes, activeRunRes]) => {
+      .then(([agentsRes, runtimeRes, activeRunRes, patientsRes]) => {
         if (!active) return;
+        const backendPatients =
+          (patientsRes as { patients?: BackendPatientSummary[] } | null)?.patients ?? [];
+        mergeBackendPatientsIntoArchive(backendPatients);
+
         const rawAgents = (agentsRes as { agents?: Agent[] } | null)?.agents ?? [];
         const runtimeWrapper = runtimeRes as (Runtime & { ollama?: Runtime }) | null;
         const discoveredModels = runtimeWrapper?.ollama?.models ?? runtimeWrapper?.models ?? [];
@@ -223,9 +398,37 @@ export function App() {
         }
         const activePayload = activeRunRes as { active?: boolean; run?: BatchRunSummary | null } | null;
         const activeRun = activePayload?.run;
-        if (activePayload?.active && activeRun?.run_id && !activeRunIdRef.current) {
+        if (activePayload?.active && activeRun?.run_id) {
+          const roundMap = (activeRun as BatchRunSummary & { round_status?: Record<string, string> }).round_status;
+          const highestRound = roundMap
+            ? (Math.max(1, ...Object.keys(roundMap).map((k) => Number(k) || 1)) as 1 | 2 | 3 | 4)
+            : 1;
+          const matchedPatient = backendPatients.find(
+            (p) => p.latest_case_version_id === activeRun.case_version_id || p.patient_id === activeRun.patient_id,
+          );
           activeRunIdRef.current = activeRun.run_id;
-          setSimState(activeRun.status === "paused" ? "paused" : "running");
+          setActiveRunMeta((prev) => ({
+            runId: activeRun.run_id,
+            status: activeRun.status === "paused" ? "paused" : "running",
+            activeRound: prev?.runId === activeRun.run_id ? Math.max(prev.activeRound, highestRound) as 1 | 2 | 3 | 4 : highestRound,
+            activeSpeakerId: activeRun.current_agent_id ?? null,
+            completedCount: activeRun.completed_count ?? 0,
+            totalCount: activeRun.total_agents ?? 38,
+            patientId: activeRun.patient_id ?? matchedPatient?.patient_id ?? prev?.patientId ?? null,
+            caseVersionId: activeRun.case_version_id ?? matchedPatient?.latest_case_version_id ?? prev?.caseVersionId ?? null,
+            patientName: matchedPatient?.patient_name ?? prev?.patientName,
+            ageSex: matchedPatient
+              ? `${matchedPatient.age_years ?? "N/A"}${String(matchedPatient.case_snapshot?.sex_at_birth || matchedPatient.case_snapshot?.sex || "").slice(0, 1).toUpperCase()}`
+              : prev?.ageSex,
+            primarySite: matchedPatient ? String(matchedPatient.case_snapshot?.primary_site || "Unassigned") : prev?.primarySite,
+            diagnosis: matchedPatient ? String(matchedPatient.case_snapshot?.histology || matchedPatient.scenario_title || "Oncology Case") : prev?.diagnosis,
+            stage: matchedPatient ? (matchedPatient.stage_group || String(matchedPatient.case_snapshot?.stage_group || "Pending")) : prev?.stage,
+            createdAt: activeRun.created_at?.slice(0, 16).replace("T", " ") ?? prev?.createdAt,
+            caseSnapshot: matchedPatient?.case_snapshot ?? prev?.caseSnapshot,
+          }));
+          if (!isTranscriptReadOnly) {
+            setSimState(activeRun.status === "paused" ? "paused" : "running");
+          }
           void pollBackendRun(activeRun.run_id);
           if (pollTimerRef.current !== null) {
             window.clearInterval(pollTimerRef.current);
@@ -236,7 +439,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // Keep initial mapped roster when backend is offline
+        // Keep initial mapped roster & sessionStorage activeRunMeta when backend is offline
       });
     return () => {
       active = false;
@@ -367,11 +570,12 @@ export function App() {
       backendReport?: FinalMDTReport | null,
       runId?: string | null,
       staging?: PreMDTStagingAssessment | null,
+      runCaseSnapshot?: SyntheticCasePayload | null,
     ) => {
       if (runId && archivedRunIdsRef.current.has(runId)) return;
       if (runId) archivedRunIdsRef.current.add(runId);
 
-      const payload = buildCasePayload();
+      const payload = runCaseSnapshot ?? buildCasePayload();
       const activeList = agents.filter((a) => a.active);
       const completedCount = Object.values(statusesMap).filter((s) => s === "completed").length;
       const cardConsensus = backendReport?.summary_cards?.consensus_percent;
@@ -413,21 +617,27 @@ export function App() {
               `${completedCount} specialists recorded round outputs.`,
             ];
 
+      const resolvedPatientName = runCaseSnapshot
+        ? runCaseSnapshot.scenario_title || "Unknown"
+        : (form.patient_name || "").trim() || payload.scenario_title || "Unknown";
+
       const newRecord: ArchivedCase = {
         id: runId ? `run-${runId}` : `case-${Date.now()}`,
         caseCode,
-        patientName: (form.patient_name || "").trim() || "Synthetic Patient",
-        ageSex: `${payload.age_years ?? "--"}${
+        patientName: resolvedPatientName,
+        ageSex: `${payload.age_years ?? "—"}${
           payload.sex_at_birth?.toUpperCase().startsWith("F")
             ? "F"
             : payload.sex_at_birth?.toUpperCase().startsWith("M")
               ? "M"
               : ""
         }`,
-        primarySite: payload.primary_site || "Primary Site Unspecified",
-        diagnosis: payload.histology || payload.scenario_title,
+        primarySite: payload.primary_site || "Unknown",
+        diagnosis: payload.histology || payload.scenario_title || "Unknown",
         stage: stageStr,
         status,
+        patientId: activePatientId,
+        caseVersionId: activeCaseVersionId,
         consensusPercent: consensusPct,
         createdAt: nowStr,
         primaryRecommendation:
@@ -544,7 +754,17 @@ export function App() {
         runId,
       };
 
-      setArchivedCases((prev) => [newRecord, ...prev.filter((p) => p.id !== newRecord.id)]);
+      setArchivedCases((prev) => [
+        newRecord,
+        ...prev.filter(
+          (p) =>
+            p.id !== newRecord.id &&
+            !(
+              activePatientId &&
+              (p.patientId === activePatientId || p.id === `pre-${activePatientId}`)
+            ),
+        ),
+      ]);
       setActiveDecisionCase(newRecord);
       return newRecord;
     },
@@ -636,6 +856,8 @@ export function App() {
         let liveRound: 1 | 2 | 3 | 4 = 1;
         let currentSpeaker: string | null = r1Summary.current_agent_id;
         let latestStatus = r1Summary.status;
+        let liveCompletedCount = r1Summary.completed_count ?? 0;
+        let liveTotalCount = r1Summary.total_agents ?? 38;
 
         if (r1Done) {
           for (const roundNum of [2, 3, 4] as const) {
@@ -644,6 +866,8 @@ export function App() {
             const roundSum = (await roundRes.json()) as RoundSummary;
             liveRound = roundNum;
             latestStatus = roundSum.status;
+            liveCompletedCount = roundSum.completed_count ?? 0;
+            liveTotalCount = roundSum.total_agents ?? (roundNum === 4 ? 1 : 38);
             if (roundSum.current_agent_id) {
               currentSpeaker = roundSum.current_agent_id;
             }
@@ -712,21 +936,48 @@ export function App() {
         setCompletedRounds(doneRounds);
         if (liveRound !== lastAutoRoundRef.current) {
           lastAutoRoundRef.current = liveRound;
-          setActiveRound(liveRound);
+          if (!isTranscriptReadOnly) {
+            setActiveRound(liveRound);
+          }
         }
-        setActiveSpeakerId(currentSpeaker);
+        if (!isTranscriptReadOnly) {
+          setActiveSpeakerId(currentSpeaker);
+        }
 
         if (latestStatus === "paused") {
-          setSimState("paused");
+          if (!isTranscriptReadOnly) setSimState("paused");
+          setActiveRunMeta((prev) => ({
+            ...(prev ?? { runId }),
+            runId,
+            status: "paused",
+            activeRound: liveRound,
+            activeSpeakerId: currentSpeaker,
+            completedCount: liveCompletedCount,
+            totalCount: liveTotalCount,
+            patientId: r1Summary.patient_id ?? prev?.patientId ?? null,
+            caseVersionId: r1Summary.case_version_id ?? prev?.caseVersionId ?? null,
+          }));
         } else if (latestStatus === "stopped") {
           stopPolling();
-          setSimState("stopped");
+          activeRunIdRef.current = null;
+          setActiveRunMeta(null);
+          if (!isTranscriptReadOnly) setSimState("stopped");
         } else if (doneRounds.includes(4)) {
           stopPolling();
-          setSimState("completed");
-          setActiveSpeakerId(null);
-          const repRes = await fetch(`${API_BASE}/api/runs/${runId}/report`);
+          activeRunIdRef.current = null;
+          setActiveRunMeta(null);
+          if (!isTranscriptReadOnly) {
+            setSimState("completed");
+            setActiveSpeakerId(null);
+          }
+          const [repRes, caseRes] = await Promise.all([
+            fetch(`${API_BASE}/api/runs/${runId}/report`),
+            fetch(`${API_BASE}/api/runs/${runId}/case`),
+          ]);
           const rep = repRes.ok ? ((await repRes.json()) as FinalMDTReport) : null;
+          const caseBody = caseRes.ok
+            ? ((await caseRes.json()) as { case?: SyntheticCasePayload })
+            : null;
           finalizeAndArchiveCase(
             "Completed",
             roundSeatConclusions[1] ?? {},
@@ -734,17 +985,120 @@ export function App() {
             rep,
             runId,
             r1Summary.pre_mdt_staging ?? preMdtStaging,
+            caseBody?.case ?? null,
           );
           if (settings.autoTransitionToDecision) {
             setCurrentPage("decision");
           }
+        } else {
+          if (!isTranscriptReadOnly) setSimState("running");
+          setActiveRunMeta((prev) => ({
+            ...(prev ?? { runId }),
+            runId,
+            status: "running",
+            activeRound: liveRound,
+            activeSpeakerId: currentSpeaker,
+            completedCount: liveCompletedCount,
+            totalCount: liveTotalCount,
+            patientId: r1Summary.patient_id ?? prev?.patientId ?? null,
+            caseVersionId: r1Summary.case_version_id ?? prev?.caseVersionId ?? null,
+          }));
         }
       } catch {
-        // Transient network hiccup; keep polling
+        // Transient network hiccup; keep polling and preserve activeRunMeta
       }
     },
-    [finalizeAndArchiveCase, preMdtStaging, roundSeatConclusions, roundSeatStatuses, stopPolling],
+    [finalizeAndArchiveCase, isTranscriptReadOnly, preMdtStaging, roundSeatConclusions, roundSeatStatuses, settings.autoTransitionToDecision, stopPolling],
   );
+
+  // Lightweight background sync of /api/runs/active + /api/patients when an active run exists or viewing Past Cases
+  useEffect(() => {
+    if (!activeRunMeta && currentPage !== "past-cases") return;
+    let cancelled = false;
+
+    const syncLive = async () => {
+      try {
+        const [activeRunRes, patientsRes] = await Promise.all([
+          fetch(`${API_BASE}/api/runs/active`).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_BASE}/api/patients`).then((r) => (r.ok ? r.json() : null)),
+        ]);
+        if (cancelled) return;
+
+        const backendPatients =
+          (patientsRes as { patients?: BackendPatientSummary[] } | null)?.patients ?? [];
+        if (backendPatients.length > 0) {
+          mergeBackendPatientsIntoArchive(backendPatients);
+        }
+
+        const activePayload = activeRunRes as { active?: boolean; run?: BatchRunSummary | null } | null;
+        const activeRun = activePayload?.run;
+        if (activePayload?.active && activeRun?.run_id) {
+          const roundMap = (activeRun as BatchRunSummary & { round_status?: Record<string, string> }).round_status;
+          const highestRound = roundMap
+            ? (Math.max(1, ...Object.keys(roundMap).map((k) => Number(k) || 1)) as 1 | 2 | 3 | 4)
+            : 1;
+          const matchedPatient = backendPatients.find(
+            (p) => p.latest_case_version_id === activeRun.case_version_id || p.patient_id === activeRun.patient_id,
+          );
+          setActiveRunMeta((prev) => ({
+            runId: activeRun.run_id,
+            status: activeRun.status === "paused" ? "paused" : "running",
+            activeRound: prev?.runId === activeRun.run_id ? (Math.max(prev.activeRound, highestRound) as 1 | 2 | 3 | 4) : highestRound,
+            activeSpeakerId: activeRun.current_agent_id ?? prev?.activeSpeakerId ?? null,
+            completedCount: activeRun.completed_count ?? prev?.completedCount ?? 0,
+            totalCount: activeRun.total_agents ?? prev?.totalCount ?? 38,
+            patientId: activeRun.patient_id ?? matchedPatient?.patient_id ?? prev?.patientId ?? null,
+            caseVersionId: activeRun.case_version_id ?? matchedPatient?.latest_case_version_id ?? prev?.caseVersionId ?? null,
+            patientName: matchedPatient?.patient_name ?? prev?.patientName,
+            ageSex: matchedPatient
+              ? `${matchedPatient.age_years ?? "N/A"}${String(matchedPatient.case_snapshot?.sex_at_birth || matchedPatient.case_snapshot?.sex || "").slice(0, 1).toUpperCase()}`
+              : prev?.ageSex,
+            primarySite: matchedPatient ? String(matchedPatient.case_snapshot?.primary_site || "Unassigned") : prev?.primarySite,
+            diagnosis: matchedPatient ? String(matchedPatient.case_snapshot?.histology || matchedPatient.scenario_title || "Oncology Case") : prev?.diagnosis,
+            stage: matchedPatient ? (matchedPatient.stage_group || String(matchedPatient.case_snapshot?.stage_group || "Pending")) : prev?.stage,
+            createdAt: activeRun.created_at?.slice(0, 16).replace("T", " ") ?? prev?.createdAt,
+            caseSnapshot: matchedPatient?.case_snapshot ?? prev?.caseSnapshot,
+          }));
+          if (activeRunIdRef.current !== activeRun.run_id) {
+            activeRunIdRef.current = activeRun.run_id;
+            void pollBackendRun(activeRun.run_id);
+            if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = window.setInterval(() => {
+              void pollBackendRun(activeRun.run_id);
+            }, 1500);
+          }
+        } else if (activePayload && activePayload.active === false && activeRunMeta?.runId) {
+          // Confirm terminal state on /api/runs/{id} before clearing activeRunMeta (ignore transient errors)
+          const checkRes = await fetch(`${API_BASE}/api/runs/${activeRunMeta.runId}`).catch(() => null);
+          if (!cancelled && checkRes?.ok) {
+            const runData = (await checkRes.json()) as BatchRunSummary;
+            const roundMap = (runData as BatchRunSummary & { round_status?: Record<string, string> }).round_status;
+            const r4Status = roundMap?.["4"];
+            const isTerminal =
+              runData.status === "stopped" ||
+              r4Status === "completed" ||
+              r4Status === "completed_with_errors";
+            if (isTerminal) {
+              activeRunIdRef.current = null;
+              setActiveRunMeta(null);
+            }
+          }
+        }
+      } catch {
+        // Ignore transient network errors; keep existing activeRunMeta
+      }
+    };
+
+    void syncLive();
+    const timer = window.setInterval(() => {
+      void syncLive();
+    }, 4500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeRunMeta?.runId, currentPage, mergeBackendPatientsIntoArchive, pollBackendRun]);
 
   const syncSessionToForm = useCallback((sess: IntakeSessionState) => {
     setActiveIntakeSession(sess);
@@ -811,6 +1165,108 @@ export function App() {
     }
   };
 
+  const ensurePreMdtSavedCase = async (): Promise<{ patientId: string; versionId: string }> => {
+    const payload = buildCasePayload();
+    const rawName = (form.patient_name || "").trim();
+    const patientName =
+      rawName.length >= 2 ? rawName : payload.scenario_title.slice(0, 80) || "Synthetic Patient";
+
+    let patientId = activePatientId;
+    let versionId = activeCaseVersionId;
+
+    if (patientId) {
+      const verRes = await fetch(`${API_BASE}/api/patients/${patientId}/versions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patient_name: patientName, case: payload }),
+      });
+      if (verRes.ok) {
+        const verDetail = (await verRes.json()) as PatientDetail;
+        versionId = verDetail.versions?.[0]?.case_version_id ?? versionId;
+        setActiveCaseVersionId(versionId ?? null);
+      } else {
+        patientId = null;
+      }
+    }
+
+    if (!patientId || !versionId) {
+      let sessionId =
+        activeIntakeSession && activeIntakeSession.state === "SCREENING"
+          ? activeIntakeSession.session_id
+          : null;
+      if (!sessionId) {
+        const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ case: payload }),
+        });
+        if (!intakeRes.ok) {
+          throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
+        }
+        const intakeData = (await intakeRes.json()) as { session_id: string };
+        sessionId = intakeData.session_id;
+      }
+
+      const acceptRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: true }),
+      });
+      if (!acceptRes.ok) {
+        throw new Error(await readApiError(acceptRes, "Failed to accept pre-MDT intake."));
+      }
+
+      const promoteRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/promote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patient_name: patientName }),
+      });
+      setActiveIntakeSession(null);
+      if (!promoteRes.ok) {
+        throw new Error(await readApiError(promoteRes, "Failed to promote case to patient version."));
+      }
+      const patientDetail = (await promoteRes.json()) as PatientDetail;
+      patientId = patientDetail.patient_id;
+      versionId = patientDetail.versions?.[0]?.case_version_id ?? null;
+      if (!patientId || !versionId) {
+        throw new Error("Promoted patient record did not return a case_version_id.");
+      }
+      setActivePatientId(patientId);
+      setActiveCaseVersionId(versionId);
+    }
+
+    const preRecord: ArchivedCase = {
+      id: `pre-${patientId}`,
+      caseCode: `PRE-${patientId.slice(0, 6).toUpperCase()}`,
+      patientName,
+      ageSex: `${payload.age_years ?? "N/A"} / ${form.sex_at_birth || "N/A"}`,
+      primarySite: payload.primary_site || "Unassigned",
+      diagnosis: payload.histology || payload.scenario_title || "Pre-MDT Case",
+      stage: payload.stage_group || "Pending",
+      status: "Pre-MDT Saved",
+      patientId,
+      caseVersionId: versionId,
+      consensusPercent: 0,
+      createdAt: new Date().toISOString().slice(0, 16).replace("T", " "),
+      primaryRecommendation: "Pre-MDT intake saved. Resume case to run STG-00 and 4-round MDT.",
+      clinicalRationale: [],
+      followUpPlan: [],
+      dissentingViews: [],
+      radiationPlan: "Pending MDT",
+      systemicPlan: "Pending MDT",
+      surgicalPlan: "Pending MDT",
+      evidenceSummary: "Pre-MDT saved in backend registry.",
+      specialtyWeighting: [],
+      participatingAgents: [],
+      caseSnapshot: payload as unknown as Record<string, unknown>,
+    };
+    setArchivedCases((prev) => [
+      preRecord,
+      ...prev.filter((item) => item.id !== preRecord.id && item.patientId !== patientId),
+    ]);
+    return { patientId, versionId };
+  };
+
   // Real pipeline: /api/intakes -> /accept -> /promote -> /api/patients/{id}/runs (full_simulation: true)
   const handleStartSimulation = async () => {
     setSimError(null);
@@ -833,56 +1289,10 @@ export function App() {
     setSimState("running");
 
     try {
-      const payload = buildCasePayload();
-      let sessionId =
-        activeIntakeSession && activeIntakeSession.state === "SCREENING"
-          ? activeIntakeSession.session_id
-          : null;
-      if (!sessionId) {
-        // 1. Create intake session if not already started on Page 2
-        const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ case: payload }),
-        });
-        if (!intakeRes.ok) {
-          throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
-        }
-        const intakeData = (await intakeRes.json()) as { session_id: string };
-        sessionId = intakeData.session_id;
-      }
-
-      // 2. Accept intake (with any preserved gaps)
-      const acceptRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/accept`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmed: true }),
-      });
-      if (!acceptRes.ok) {
-        throw new Error(await readApiError(acceptRes, "Failed to accept pre-MDT intake."));
-      }
-
-      // 3. Promote to immutable patient case version
-      const rawName = (form.patient_name || "").trim();
-      const patientName =
-        rawName.length >= 2 ? rawName : payload.scenario_title.slice(0, 80) || "Synthetic Patient";
-      const promoteRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/promote`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patient_name: patientName }),
-      });
-      setActiveIntakeSession(null);
-      if (!promoteRes.ok) {
-        throw new Error(await readApiError(promoteRes, "Failed to promote case to patient version."));
-      }
-      const patientDetail = (await promoteRes.json()) as PatientDetail;
-      const versionId = patientDetail.versions?.[0]?.case_version_id;
-      if (!patientDetail.patient_id || !versionId) {
-        throw new Error("Promoted patient record did not return a case_version_id.");
-      }
+      const { patientId, versionId } = await ensurePreMdtSavedCase();
 
       // 4. Launch full 4-round simulation (STG-00 + R1 -> R2 -> R3 -> R4 Chair)
-      const runRes = await fetch(`${API_BASE}/api/patients/${patientDetail.patient_id}/runs`, {
+      const runRes = await fetch(`${API_BASE}/api/patients/${patientId}/runs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -897,6 +1307,32 @@ export function App() {
       }
       const runSummary = (await runRes.json()) as BatchRunSummary;
       activeRunIdRef.current = runSummary.run_id;
+      const startPayload = buildCasePayload();
+      const sexShort = startPayload.sex_at_birth?.toUpperCase().startsWith("F")
+        ? "F"
+        : startPayload.sex_at_birth?.toUpperCase().startsWith("M")
+          ? "M"
+          : "N/A";
+      setActiveRunMeta({
+        runId: runSummary.run_id,
+        status: "running",
+        activeRound: 1,
+        activeSpeakerId: runSummary.current_agent_id ?? null,
+        completedCount: 0,
+        totalCount: activeList.length || 38,
+        patientId,
+        caseVersionId: versionId,
+        patientName: (form.patient_name || "").trim() || startPayload.scenario_title || "Active MDT Case",
+        ageSex: `${startPayload.age_years ?? "N/A"}${sexShort !== "N/A" ? sexShort : ""}`,
+        primarySite: startPayload.primary_site || "Unassigned",
+        diagnosis: startPayload.histology || startPayload.scenario_title || "Oncology Case",
+        stage:
+          runSummary.pre_mdt_staging?.provisional_stage_label ||
+          startPayload.stage_group ||
+          "Pending",
+        createdAt: new Date().toISOString().slice(0, 16).replace("T", " "),
+        caseSnapshot: startPayload as unknown as Record<string, unknown>,
+      });
       if (runSummary.pre_mdt_staging) {
         setPreMdtStaging(runSummary.pre_mdt_staging);
       }
@@ -907,6 +1343,7 @@ export function App() {
       }, 1500);
     } catch (err) {
       setSimState("idle");
+      setActiveRunMeta(null);
       setSimError(
         err instanceof Error
           ? err.message
@@ -920,9 +1357,11 @@ export function App() {
     if (!runId) return;
     if (simState === "running") {
       setSimState("paused");
+      setActiveRunMeta((prev) => (prev ? { ...prev, status: "paused" } : prev));
       await fetch(`${API_BASE}/api/runs/${runId}/pause`, { method: "POST" }).catch(() => {});
     } else if (simState === "paused") {
       setSimState("running");
+      setActiveRunMeta((prev) => (prev ? { ...prev, status: "running" } : prev));
       await fetch(`${API_BASE}/api/runs/${runId}/unpause`, { method: "POST" }).catch(() => {});
     }
   };
@@ -939,6 +1378,7 @@ export function App() {
       }
     }
     activeRunIdRef.current = null;
+    setActiveRunMeta(null);
     setSimState("idle");
     setActiveRound(1);
     setCompletedRounds([]);
@@ -1107,6 +1547,109 @@ export function App() {
     return list;
   }, [roundSeatRedFlags]);
 
+  const handleReturnToActiveRun = useCallback(() => {
+    if (activeRunMeta) {
+      activeRunIdRef.current = activeRunMeta.runId;
+      setIsTranscriptReadOnly(false);
+      setSimState(activeRunMeta.status);
+      setActiveRound(activeRunMeta.activeRound);
+      void pollBackendRun(activeRunMeta.runId);
+    }
+    setCurrentPage("simulation");
+  }, [activeRunMeta, pollBackendRun]);
+
+  const unifiedPastCases = useMemo<ArchivedCase[]>(() => {
+    const statusPriority: Record<ArchivedCase["status"], number> = {
+      Running: 5,
+      Paused: 4,
+      Completed: 3,
+      "Stopped Early": 2,
+      Failed: 2,
+      "Pre-MDT Saved": 1,
+    };
+
+    const byKey = new Map<string, ArchivedCase>();
+    for (const item of archivedCases) {
+      const key = item.patientId ? `pat:${item.patientId}` : item.runId ? `run:${item.runId}` : `id:${item.id}`;
+      const existing = byKey.get(key);
+      if (!existing || statusPriority[item.status] >= statusPriority[existing.status]) {
+        byKey.set(key, item);
+      }
+    }
+
+    if (activeRunMeta) {
+      const liveRound = activeRunMeta.activeRound;
+      const rStatuses = roundSeatStatuses[liveRound] ?? roundSeatStatuses[1] ?? {};
+      const rConclusions = roundSeatConclusions[liveRound] ?? roundSeatConclusions[1] ?? {};
+      const agentMap = new Map(agents.map((a) => [a.id, a]));
+      const activeSpeakerAgent = activeRunMeta.activeSpeakerId
+        ? agentMap.get(activeRunMeta.activeSpeakerId)
+        : undefined;
+
+      const livePartialOpinions = Object.entries(rConclusions)
+        .filter(([, conc]) => Boolean(conc && conc.trim()))
+        .slice(-6)
+        .reverse()
+        .map(([aid, conc]) => ({
+          agentId: aid,
+          agentName: agentMap.get(aid)?.displayName || aid,
+          conclusion: conc,
+          status: rStatuses[aid] || "completed",
+        }));
+
+      const liveKey = activeRunMeta.patientId
+        ? `pat:${activeRunMeta.patientId}`
+        : `run:${activeRunMeta.runId}`;
+      const existingForLive = byKey.get(liveKey);
+
+      const liveCase: ArchivedCase = {
+        ...(existingForLive ?? {
+          caseCode: activeRunMeta.patientId
+            ? `MDT-${activeRunMeta.patientId.slice(0, 6).toUpperCase()}`
+            : `RUN-${activeRunMeta.runId.slice(0, 8).toUpperCase()}`,
+          patientName: activeRunMeta.patientName || "Active MDT Case",
+          ageSex: activeRunMeta.ageSex || "N/A",
+          primarySite: activeRunMeta.primarySite || "Unassigned",
+          diagnosis: activeRunMeta.diagnosis || "Oncology Case",
+          stage: activeRunMeta.stage || "Pending",
+          consensusPercent: 0,
+          createdAt: activeRunMeta.createdAt || new Date().toISOString().slice(0, 16).replace("T", " "),
+          clinicalRationale: [],
+          followUpPlan: [],
+          dissentingViews: [],
+          radiationPlan: "In progress (live MDT)",
+          systemicPlan: "In progress (live MDT)",
+          surgicalPlan: "In progress (live MDT)",
+          evidenceSummary: "Live simulation running across 38 oncology specialists.",
+          specialtyWeighting: [],
+          participatingAgents: [],
+          caseSnapshot: activeRunMeta.caseSnapshot ?? {},
+        }),
+        id: `run-${activeRunMeta.runId}`,
+        runId: activeRunMeta.runId,
+        patientId: activeRunMeta.patientId ?? existingForLive?.patientId ?? null,
+        caseVersionId: activeRunMeta.caseVersionId ?? existingForLive?.caseVersionId ?? null,
+        status: activeRunMeta.status === "paused" ? "Paused" : "Running",
+        activeRound: liveRound,
+        activeSpeakerId: activeRunMeta.activeSpeakerId,
+        activeSpeakerName: activeSpeakerAgent?.displayName ?? activeRunMeta.activeSpeakerId ?? null,
+        completedAgentsCount: activeRunMeta.completedCount,
+        totalAgentsCount: activeRunMeta.totalCount,
+        livePartialOpinions,
+        primaryRecommendation: `Round ${liveRound} of 4 in progress (${activeRunMeta.completedCount}/${activeRunMeta.totalCount} specialists completed).${
+          activeSpeakerAgent ? ` Currently speaking: ${activeSpeakerAgent.id} (${activeSpeakerAgent.displayName}).` : ""
+        }`,
+      };
+      byKey.set(liveKey, liveCase);
+    }
+
+    return Array.from(byKey.values());
+  }, [activeRunMeta, agents, archivedCases, roundSeatConclusions, roundSeatStatuses]);
+
+  const hasLiveActiveRun = Boolean(activeRunMeta) || simState === "running" || simState === "paused";
+  const liveBannerRound = activeRunMeta?.activeRound ?? activeRound;
+  const liveBannerPaused = activeRunMeta ? activeRunMeta.status === "paused" : simState === "paused";
+
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-gradient-to-br from-[#F8FAFC] to-[#E2E8F0] text-[#0F172A] transition-colors duration-300 dark:from-[#070B14] dark:to-[#0D1526] dark:text-[#F8FAFC]">
       <TopNavbar
@@ -1117,10 +1660,10 @@ export function App() {
         userProfile={userProfile}
         onOpenProfile={() => setProfileOpen(true)}
         profileOpen={profileOpen}
-        hasActiveRun={simState === "running" || simState === "paused"}
-        activeRunRound={activeRound}
-        activeRunPaused={simState === "paused"}
-        onReturnToActiveRun={() => setCurrentPage("simulation")}
+        hasActiveRun={hasLiveActiveRun}
+        activeRunRound={liveBannerRound}
+        activeRunPaused={liveBannerPaused}
+        onReturnToActiveRun={handleReturnToActiveRun}
       />
 
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1137,10 +1680,10 @@ export function App() {
               <Page1Hall
                 agents={agents}
                 cameraPanMode={settings.cameraPanMode ?? "auto"}
-                hasActiveRun={simState === "running" || simState === "paused"}
-                activeRunRound={activeRound}
-                activeRunPaused={simState === "paused"}
-                onReturnToActiveRun={() => setCurrentPage("simulation")}
+                hasActiveRun={hasLiveActiveRun}
+                activeRunRound={liveBannerRound}
+                activeRunPaused={liveBannerPaused}
+                onReturnToActiveRun={handleReturnToActiveRun}
                 onSubmitCase={() => setCurrentPage("intake")}
               />
             )}
@@ -1157,15 +1700,20 @@ export function App() {
                 onChangeField={(k, v) => setForm((prev) => ({ ...prev, [k]: v }))}
                 onLoadPreset={(presetForm) => {
                   setActiveIntakeSession(null);
+                  setActivePatientId(null);
+                  setActiveCaseVersionId(null);
                   setForm({ ...emptyForm, ...presetForm });
                 }}
                 onResetForm={() => {
                   setActiveIntakeSession(null);
+                  setActivePatientId(null);
+                  setActiveCaseVersionId(null);
                   setForm({ ...emptyForm });
                 }}
                 onBackToHall={() => setCurrentPage("hall")}
                 onProceedToAudit={() => {
                   setCurrentPage("audit");
+                  void ensurePreMdtSavedCase().catch(() => {});
                   void runCaseAudit();
                 }}
               />
@@ -1300,8 +1848,9 @@ export function App() {
 
             {currentPage === "past-cases" && (
               <Page6PastCases
-                cases={archivedCases}
+                cases={unifiedPastCases}
                 onBackToHall={() => setCurrentPage("hall")}
+                onJumpToLiveHall={() => handleReturnToActiveRun()}
                 onOpenDecision={(c) => {
                   setActiveDecisionCase(c);
                   setCurrentPage("decision");
@@ -1325,8 +1874,18 @@ export function App() {
                 }}
                 onCloneRerun={(c) => {
                   setActiveIntakeSession(null);
+                  setActivePatientId(null);
+                  setActiveCaseVersionId(null);
                   setForm(caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload));
                   setCurrentPage("intake");
+                }}
+                onResumePreMdt={(c) => {
+                  setActiveIntakeSession(null);
+                  setActivePatientId(c.patientId ?? null);
+                  setActiveCaseVersionId(c.caseVersionId ?? null);
+                  setForm(caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload));
+                  setCurrentPage("audit");
+                  void runCaseAudit();
                 }}
                 onExportPdf={(c) =>
                   exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding, "summary")
