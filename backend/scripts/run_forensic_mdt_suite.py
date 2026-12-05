@@ -294,7 +294,7 @@ def run_case(client: httpx.Client, spec: dict[str, str]) -> dict[str, Any]:
     elapsed = round(time.perf_counter() - t0, 1)
     dossier = {
         "case_id": cid,
-        "patient_id": patient_id,
+
         "case_version_id": version_id,
         "run_id": run_id,
         "elapsed_seconds": elapsed,
@@ -312,10 +312,13 @@ def run_case(client: httpx.Client, spec: dict[str, str]) -> dict[str, Any]:
 
     def _sanitize_for_audit_export(obj: Any) -> Any:
         sensitive_keys = {
+            "patient_id",
             "sex_at_birth",
             "sex",
             "patient_name",
             "patient_identifier",
+            "age_years",
+            "social_context",
             "dob",
             "ssn",
             "password",

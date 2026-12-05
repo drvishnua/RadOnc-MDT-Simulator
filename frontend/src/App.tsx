@@ -135,14 +135,13 @@ function loadActiveRunSession(): ActiveRunMeta | null {
 function saveActiveRunSession(meta: ActiveRunMeta | null): void {
   try {
     if (meta) {
-      const safeMeta: Omit<ActiveRunMeta, "patientName" | "ageSex" | "caseSnapshot"> = {
+      const safeMeta: Omit<ActiveRunMeta, "patientId" | "patientName" | "ageSex" | "caseSnapshot"> = {
         runId: meta.runId,
         status: meta.status,
         activeRound: meta.activeRound,
         activeSpeakerId: meta.activeSpeakerId,
         completedCount: meta.completedCount,
         totalCount: meta.totalCount,
-        patientId: meta.patientId,
         caseVersionId: meta.caseVersionId,
         primarySite: meta.primarySite,
         diagnosis: meta.diagnosis,
