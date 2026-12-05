@@ -231,9 +231,11 @@ def run_case(client: httpx.Client, spec: dict[str, str]) -> dict[str, Any]:
         and matched.get("pre_mdt_saved") is True
         and matched.get("latest_run_status") == "pre_mdt_saved"
     )
-    print(f"[{cid}] Pre-MDT saved verified={pre_mdt_saved_verified} (patient_id={patient_id})", flush=True)
+    print(f"[{cid}] Pre-MDT saved verified={pre_mdt_saved_verified}", flush=True)
     if not pre_mdt_saved_verified:
-        raise AssertionError(f"Pre-MDT save verification failed for {cid}: {matched}")
+        raise AssertionError(
+            f"Pre-MDT save verification failed for {cid} (status={matched.get('latest_run_status') if matched else None})"
+        )
 
     # 4. STG-00 Staging & Workup Audit
     stg_res = client.post(
@@ -292,7 +294,7 @@ def run_case(client: httpx.Client, spec: dict[str, str]) -> dict[str, Any]:
     elapsed = round(time.perf_counter() - t0, 1)
     dossier = {
         "case_id": cid,
-        "patient_id": patient_id,
+
         "case_version_id": version_id,
         "run_id": run_id,
         "elapsed_seconds": elapsed,
@@ -308,9 +310,38 @@ def run_case(client: httpx.Client, spec: dict[str, str]) -> dict[str, Any]:
         "quality_audit": quality_audit,
     }
 
+    def _sanitize_for_audit_export(obj: Any) -> Any:
+        sensitive_keys = {
+            "patient_id",
+            "sex_at_birth",
+            "sex",
+            "patient_name",
+            "patient_identifier",
+            "age_years",
+            "social_context",
+            "dob",
+            "ssn",
+            "password",
+            "token",
+            "secret",
+            "api_key",
+        }
+        if isinstance(obj, dict):
+            return {
+                k: _sanitize_for_audit_export(v)
+                for k, v in obj.items()
+                if str(k).lower() not in sensitive_keys
+            }
+        if isinstance(obj, list):
+            return [_sanitize_for_audit_export(v) for v in obj]
+        return obj
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out_file = OUT_DIR / spec["filename"]
-    out_file.write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
+    out_file.write_text(
+        json.dumps(_sanitize_for_audit_export(dossier), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     print(f"[{cid}] Exported dossier -> {out_file} ({elapsed}s)", flush=True)
 
     scorecard = (chair_report or {}).get("citation_audit_scorecard") or {}

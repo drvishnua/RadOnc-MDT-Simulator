@@ -135,7 +135,20 @@ function loadActiveRunSession(): ActiveRunMeta | null {
 function saveActiveRunSession(meta: ActiveRunMeta | null): void {
   try {
     if (meta) {
-      window.sessionStorage.setItem(ACTIVE_RUN_SESSION_KEY, JSON.stringify(meta));
+      const safeMeta: Omit<ActiveRunMeta, "patientId" | "patientName" | "ageSex" | "caseSnapshot"> = {
+        runId: meta.runId,
+        status: meta.status,
+        activeRound: meta.activeRound,
+        activeSpeakerId: meta.activeSpeakerId,
+        completedCount: meta.completedCount,
+        totalCount: meta.totalCount,
+        caseVersionId: meta.caseVersionId,
+        primarySite: meta.primarySite,
+        diagnosis: meta.diagnosis,
+        stage: meta.stage,
+        createdAt: meta.createdAt,
+      };
+      window.sessionStorage.setItem(ACTIVE_RUN_SESSION_KEY, JSON.stringify(safeMeta));
     } else {
       window.sessionStorage.removeItem(ACTIVE_RUN_SESSION_KEY);
     }
