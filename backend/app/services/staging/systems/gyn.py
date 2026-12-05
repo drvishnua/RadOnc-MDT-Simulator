@@ -8,6 +8,23 @@ from app.services.staging.feature_extractor import StagingFeaturePayload, collec
 from app.services.staging.systems.base import SiteStagingResult
 
 
+_CERVIX_NEG_MARKERS = re.compile(
+    r"\b(?:no|not|without|free\s+of|clear|negative|uninvolved|absent|sparing|not\s+reaching)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_unnegated_match(text: str, pattern: str) -> bool:
+    """Return True if at least one match lacks a negation marker within +/- 6 tokens."""
+    for m in re.finditer(pattern, text, re.IGNORECASE):
+        pre_tokens = re.findall(r"\b[a-z0-9-]+\b", text[: m.start()].lower())[-6:]
+        post_tokens = re.findall(r"\b[a-z0-9-]+\b", text[m.end() :].lower())[:6]
+        window_str = " ".join(pre_tokens + post_tokens)
+        if not _CERVIX_NEG_MARKERS.search(window_str):
+            return True
+    return False
+
+
 def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: str) -> SiteStagingResult:
     _, _, _, _, combined = collect_case_text(case)
     b = features.biomarkers
@@ -67,24 +84,22 @@ def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key:
         )
 
     if subsite_key == "cervix":
-        # Negation-aware FIGO 2018 cervix rules
-        pelvic_wall_pos = (
-            bool(re.search(r"\b(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)\b", combined))
-            and not bool(
-                re.search(
-                    r"\b(?:no|without|free\s+of|negative\s+for)\s+(?:extension\s+to\s+)?(?:the\s+)?(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)\b",
-                    combined,
-                )
-            )
-            and not bool(
-                re.search(
-                    r"\b(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)(?:\s+extension)?(?:\s*[:=]\s*|\s+is\s+|\s+)(?:absent|none|negative|no|not\s+present)\b",
-                    combined,
-                )
-            )
+        # Negation-aware FIGO 2018 cervix rules (+/-6 token window)
+        pelvic_wall_pos = _has_unnegated_match(
+            combined, r"\b(?:pelvic\s+sidewall|pelvic\s+wall|hydronephrosis)\b"
         )
-        parametrial_pos = bool(re.search(r"\bparametrial\s+(?:invasion|involvement|extension)\b", combined)) and not bool(
-            re.search(r"\bno\s+parametrial\b", combined)
+        parametrial_pos = bool(
+            re.search(
+                r"\b(?:parametrial\s+(?:invasion|involvement|extension)|(?:medial\s+|bilateral\s+)?parametr(?:ia|ium))\b",
+                combined,
+                re.IGNORECASE,
+            )
+        ) and not bool(
+            re.search(
+                r"\b(?:no|without|free\s+of|negative\s+for|uninvolved|absent)\s+(?:bilateral\s+|medial\s+)?parametr(?:ia|ium|ial)\b",
+                combined,
+                re.IGNORECASE,
+            )
         )
         lower_vagina_pos = "lower third of the vagina" in combined and "no lower" not in combined
 
@@ -101,7 +116,9 @@ def stage_gyn(case: SyntheticCase, features: StagingFeaturePayload, subsite_key:
         else:
             t = "T1b1" if features.tumor_size_cm else "TX"
 
-        para_aortic = "para-aortic" in combined and not re.search(r"\bno\s+para[\s\-]?aortic\b", combined)
+        para_aortic = _has_unnegated_match(
+            combined, r"\bpara[\s\-]?aortic(?:\s+(?:lymph\s+)?nodes?)?\b"
+        )
         if features.nodal_positive is True:
             n = "N2" if para_aortic else "N1"
         elif features.nodal_positive is False:

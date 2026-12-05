@@ -55,7 +55,6 @@ _UNAMBIGUOUS_WORD_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (re.compile(r"\bLVSI\b", re.IGNORECASE), "lymphovascular space invasion", "LVSI"),
     (re.compile(r"\bPNI\b", re.IGNORECASE), "perineural invasion", "PNI"),
     (re.compile(r"\bENE\b", re.IGNORECASE), "extranodal extension", "ENE"),
-    (re.compile(r"\bECE\b", re.IGNORECASE), "extranodal extension", "ECE"),
     (re.compile(r"\bDOI\b", re.IGNORECASE), "depth of invasion", "DOI"),
     (re.compile(r"\bNACT\b", re.IGNORECASE), "neoadjuvant chemotherapy", "NACT"),
     (re.compile(r"\bNACRT\b", re.IGNORECASE), "neoadjuvant chemoradiotherapy", "NACRT"),
@@ -111,6 +110,22 @@ def normalize_clinical_text(text: str, site_hint: str | None = None) -> Normaliz
     if _LT_LAT_RE.search(out):
         out = _LT_LAT_RE.sub(r"left \1", out)
         expansions.append("Lt.->left")
+
+    # 1b. Site-aware ECE expansion (prostate/pelvis -> extracapsular extension; H&N/other -> extranodal extension)
+    ece_re = re.compile(r"\bECE\b", re.IGNORECASE)
+    if ece_re.search(out):
+        def _replace_ece(match: re.Match[str]) -> str:
+            is_prostate_ctx = any(k in hint for k in ("prostate", "pelv", "gu")) or _window_has(
+                out,
+                match.start(),
+                match.end(),
+                ("prostate", "svi", "seminal", "mpmri", "pi-rads", "gleason", "psa", "epe", "capsule"),
+                window=100,
+            )
+            return "extracapsular extension" if is_prostate_ctx else "extranodal extension"
+
+        out = ece_re.sub(_replace_ece, out)
+        expansions.append("ECE->context_aware")
 
     # 2. Unambiguous slash & word-boundary rules
     for pattern, repl, label in _UNAMBIGUOUS_SLASH_RULES + _UNAMBIGUOUS_WORD_RULES:

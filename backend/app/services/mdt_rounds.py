@@ -250,33 +250,60 @@ def _run_post_round_quality_gates(
         "citation_audit": {},
     }
 
-    # U09: Citation verification across specialist outputs
+    # U09: Citation verification across specialist outputs (aggregate Rounds 1..round_number)
+    all_citation_rows: list[tuple[str, dict[str, Any]]] = []
+    if round_number > 1:
+        try:
+            for r1_row in (run_store.list_results(run_id) or []):
+                if r1_row.get("status") == "completed" and isinstance(r1_row.get("assessment"), dict):
+                    all_citation_rows.append((str(r1_row.get("agent_id") or "unknown"), r1_row["assessment"]))
+            for prev_rn in range(2, round_number):
+                for prev_row in (run_store.list_round_results(run_id, prev_rn) or []):
+                    if prev_row.get("status") == "completed" and isinstance(prev_row.get("result"), dict):
+                        all_citation_rows.append((str(prev_row.get("agent_id") or "unknown"), prev_row["result"]))
+        except Exception:
+            pass
+
     payload_field = "assessment" if round_number == 1 else "result"
-    claims_to_audit: list[dict[str, Any]] = []
     for row in round_rows:
         if row.get("status") != "completed":
             continue
         payload = row.get(payload_field)
-        if not isinstance(payload, dict):
-            continue
-        agent_id = row.get("agent_id", "unknown")
+        if isinstance(payload, dict):
+            all_citation_rows.append((str(row.get("agent_id") or "unknown"), payload))
+
+    claims_to_audit: list[dict[str, Any]] = []
+    seen_claim_keys: set[tuple[str, str]] = set()
+
+    def _add_claim(role_id: str, source_id: Any, doi_or_url: Any, claim: str) -> None:
+        from app.services.evidence.citation_gate import _PEER_REF_RE, normalize_source_id
+        sid = normalize_source_id(str(source_id or ""))
+        if not sid or sid.strip(".").lower() in ("", "source_id", "placeholder", "none", "n/a") or _PEER_REF_RE.match(sid):
+            return
+        dedup_key = (role_id.upper(), sid.upper())
+        if dedup_key in seen_claim_keys:
+            return
+        seen_claim_keys.add(dedup_key)
+        claims_to_audit.append({
+            "role_id": role_id,
+            "source_id": sid,
+            "doi_or_url": doi_or_url,
+            "claim": claim,
+        })
+
+    for agent_id, payload in all_citation_rows:
         # Check for guideline_references, evidence_references, or citations list
         citations = payload.get("guideline_references") or payload.get("evidence_references") or payload.get("citations") or []
         for cite in citations:
             if isinstance(cite, dict):
-                claims_to_audit.append({
-                    "role_id": agent_id,
-                    "source_id": cite.get("source_id") or cite.get("guideline_id") or cite.get("reference"),
-                    "doi_or_url": cite.get("doi") or cite.get("url"),
-                    "claim": cite.get("claim") or cite.get("statement") or "",
-                })
+                _add_claim(
+                    agent_id,
+                    cite.get("source_id") or cite.get("guideline_id") or cite.get("reference"),
+                    cite.get("doi") or cite.get("url"),
+                    cite.get("claim") or cite.get("statement") or "",
+                )
             elif isinstance(cite, str):
-                claims_to_audit.append({
-                    "role_id": agent_id,
-                    "source_id": cite,
-                    "doi_or_url": None,
-                    "claim": "",
-                })
+                _add_claim(agent_id, cite, None, "")
 
         # Also audit structured evidence_claims if emitted by roles
         for claim_obj in payload.get("evidence_claims") or []:
@@ -284,42 +311,47 @@ def _run_post_round_quality_gates(
                 claim_text = claim_obj.get("claim_text") or ""
                 for src in claim_obj.get("sources") or []:
                     if isinstance(src, dict):
-                        claims_to_audit.append({
-                            "role_id": agent_id,
-                            "source_id": src.get("source_id"),
-                            "doi_or_url": str(src.get("url")) if src.get("url") else None,
-                            "claim": claim_text,
-                        })
+                        _add_claim(
+                            agent_id,
+                            src.get("source_id"),
+                            str(src.get("url")) if src.get("url") else None,
+                            claim_text,
+                        )
 
         # Also extract inline citations from narrative fields (e.g. [source_id: ...], [Sources: ...])
         narrative_texts = [
             payload.get("perspective_summary") or "",
             payload.get("provisional_conclusion") or "",
+            payload.get("preferred_educational_option") or "",
+            payload.get("spoken_statement") or "",
+            payload.get("simplified_conclusion") or "",
             payload.get("response_to_other_perspectives") or "",
             *(str(opt) for opt in (payload.get("discussion_options") or [])),
         ]
         combined_narrative = " ".join(t for t in narrative_texts if isinstance(t, str))
         inline_sources = re.findall(
-            r"\[(?:source_id|source|ref|citation):\s*([A-Za-z0-9_\-\.]+)\b",
+            r"\[(?:source_id|source|ref|citation):\s*([^\]]+)\]",
             combined_narrative,
             re.IGNORECASE,
         )
         for inline_src in set(inline_sources):
-            claims_to_audit.append({
-                "role_id": agent_id,
-                "source_id": inline_src.strip(),
-                "doi_or_url": None,
-                "claim": "Inline narrative citation",
-            })
+            _add_claim(agent_id, inline_src, None, "Inline narrative citation")
 
-    if claims_to_audit:
-        citation_report = audit_claim_citations(claims_to_audit)
-        audit["citation_audit"] = citation_report
-        if not citation_report["valid"]:
-            logger.warning(
-                "U09 unverified citations for run %s R%d: %d unverified",
-                run_id, round_number, citation_report["unverified_count"],
-            )
+    citation_report = audit_claim_citations(claims_to_audit) if claims_to_audit else {
+        "total_citations": 0,
+        "verified_count": 0,
+        "unverified_count": 0,
+        "concordance_rate": 1.0,
+        "verified_citations": [],
+        "unverified_citations": [],
+        "valid": True,
+    }
+    audit["citation_audit"] = citation_report
+    if not citation_report.get("valid", True):
+        logger.warning(
+            "U09 unverified citations for run %s R%d: %d unverified",
+            run_id, round_number, citation_report["unverified_count"],
+        )
 
     try:
         from app.services.evidence.citation_gate import verify_citations_against_grid

@@ -34,6 +34,11 @@ class AppSettings(BaseModel):
     library_path: str | None = Field(default=None)
     evidence_auto_sync: bool = Field(default=True)
     evidence_sync_interval_hours: int = Field(default=24, ge=1, le=720)
+    resource_cap_ratio: float = Field(default=0.90, ge=0.25, le=0.95)
+    min_free_disk_gb: float = Field(default=10.0, ge=1.0, le=500.0)
+    enforce_resource_caps: bool = Field(default=True)
+    cpu_affinity_enabled: bool = Field(default=True)
+    ollama_keep_alive: str = Field(default="5m", min_length=1, max_length=20)
 
     @field_validator("ollama_base_url")
     @classmethod
@@ -85,6 +90,11 @@ class AppSettings(BaseModel):
             library_path=os.getenv("RADONC_LIBRARY_PATH") or None,
             evidence_auto_sync=os.getenv("RADONC_EVIDENCE_AUTO_SYNC", "true").strip().lower() not in ("0", "false", "no"),
             evidence_sync_interval_hours=max(1, int(os.getenv("RADONC_EVIDENCE_SYNC_INTERVAL_HOURS", "24").strip())),
+            resource_cap_ratio=max(0.25, min(0.95, float(os.getenv("RADONC_RESOURCE_CAP_RATIO", "0.90").strip()))),
+            min_free_disk_gb=max(1.0, float(os.getenv("RADONC_MIN_FREE_DISK_GB", "10.0").strip())),
+            enforce_resource_caps=os.getenv("RADONC_ENFORCE_RESOURCE_CAPS", "true").strip().lower() not in ("0", "false", "no"),
+            cpu_affinity_enabled=os.getenv("RADONC_CPU_AFFINITY_ENABLED", "true").strip().lower() not in ("0", "false", "no"),
+            ollama_keep_alive=os.getenv("RADONC_OLLAMA_KEEP_ALIVE", "5m").strip() or "5m",
         )
 
 
@@ -105,3 +115,8 @@ RADONC_LEGACY_DB_PATH = settings.legacy_db_path
 RADONC_LIBRARY_PATH = settings.library_path
 RADONC_EVIDENCE_AUTO_SYNC = settings.evidence_auto_sync
 RADONC_EVIDENCE_SYNC_INTERVAL_HOURS = settings.evidence_sync_interval_hours
+RADONC_RESOURCE_CAP_RATIO = settings.resource_cap_ratio
+RADONC_MIN_FREE_DISK_GB = settings.min_free_disk_gb
+RADONC_ENFORCE_RESOURCE_CAPS = settings.enforce_resource_caps
+RADONC_CPU_AFFINITY_ENABLED = settings.cpu_affinity_enabled
+RADONC_OLLAMA_KEEP_ALIVE = settings.ollama_keep_alive

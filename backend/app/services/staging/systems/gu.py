@@ -46,16 +46,25 @@ def stage_gu(case: SyntheticCase, features: StagingFeaturePayload, subsite_key: 
     findings: list[str] = []
 
     if subsite_key == "prostate":
+        import re
         if any(k in combined for k in ("bladder", "rectum", "levator", "pelvic wall")) and "no bladder" not in combined:
             t = "T4"
-        elif "seminal vesicle" in combined and "without seminal vesicle" not in combined and "no seminal vesicle" not in combined:
+        elif (
+            "seminal vesicle" in combined
+            and not re.search(r"\b(?:no|without)\s+(?:definite\s+)?(?:[a-z\s]{0,30}\s+or\s+)?seminal\s+vesicle\b", combined)
+        ):
             t = "T3b"
-        elif "extracapsular extension" in combined or "ct3a" in combined:
+        elif (
+            ("extracapsular extension" in combined and not re.search(r"\b(?:no|without)\s+(?:definite\s+)?extracapsular\s+extension\b", combined))
+            or "ct3a" in combined
+        ):
             t = "T3a"
             findings.append("Unilateral/extracapsular extension (cT3a)")
-        elif "bilateral" in combined:
+        elif "ct2c" in combined or "bilateral" in combined:
             t = "T2c"
-        elif "palpable" in combined or "mri" in combined:
+        elif "ct2b" in combined:
+            t = "T2b"
+        elif "palpable" in combined or "mri" in combined or "ct2a" in combined:
             t = "T2a"
         else:
             t = "T1c"

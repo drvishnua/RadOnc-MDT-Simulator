@@ -59,8 +59,9 @@ def get_constraints_for_site(
     fractionation_type: FractionationType | None = None,
     is_pediatric: bool = False,
     catalogue: list[OrganConstraint] | None = None,
+    sex_at_birth: str | None = None,
 ) -> list[OrganConstraint]:
-    """Filter constraints by anatomical site and fractionation type."""
+    """Filter constraints by anatomical site, fractionation type, and patient sex."""
     items = catalogue if catalogue is not None else load_organ_constraints()
     clean_site = site.strip().lower()
 
@@ -84,7 +85,7 @@ def get_constraints_for_site(
         "thorax": "Thorax",
         "chest": "Thorax",
         "esophagus": "Thorax",
-        "breast": "Thorax",
+        "breast": "Breast",
         "gi": "Abdomen",
         "abdomen": "Abdomen",
         "liver": "Abdomen",
@@ -95,14 +96,35 @@ def get_constraints_for_site(
         "rectum": "Pelvis",
         "rectal": "Pelvis",
         "bladder": "Pelvis",
-        "cervix": "Pelvis",
+        "cervix": "Cervix",
+        "cervical": "Cervix",
         "gyn": "Pelvis",
         "musculoskeletal": "Musculoskeletal",
         "sarcoma": "Musculoskeletal",
     }
 
-    target_site = site_map.get(clean_site, clean_site.title())
+    target_site = site_map.get(clean_site)
+    if target_site is None:
+        if "breast" in clean_site:
+            target_site = "Breast"
+        elif any(k in clean_site for k in ("lung", "nsclc", "sclc", "thorax", "chest", "esophag", "mediastin")):
+            target_site = "Thorax"
+        elif any(k in clean_site for k in ("oral", "tongue", "larynx", "oropharynx", "tonsil", "nasopharynx", "hypopharynx", "head")):
+            target_site = "Head and Neck"
+        elif any(k in clean_site for k in ("cervix", "cervical")):
+            target_site = "Cervix"
+        elif any(k in clean_site for k in ("prostate", "rectum", "rectal", "endometri", "bladder", "pelv", "anal", "gyn")):
+            target_site = "Pelvis"
+        elif any(k in clean_site for k in ("cns", "brain", "spine", "glioblastoma", "meningioma", "medulloblastoma")):
+            target_site = "CNS"
+        elif any(k in clean_site for k in ("abdomen", "liver", "hcc", "pancreas", "stomach", "colon", "kidney")):
+            target_site = "Abdomen"
+        elif any(k in clean_site for k in ("sarcoma", "musculoskeletal", "bone")):
+            target_site = "Musculoskeletal"
+        else:
+            target_site = clean_site.title()
 
+    sex_low = (sex_at_birth or "").strip().lower()
     results: list[OrganConstraint] = []
     for c in items:
         # Check pediatric status
@@ -115,6 +137,13 @@ def get_constraints_for_site(
 
         # Check fractionation type if specified
         if fractionation_type and c.fractionation_type != fractionation_type:
+            continue
+
+        # Sex-aware organ guard
+        organ_low = c.organ.lower()
+        if sex_low == "female" and any(m_org in organ_low for m_org in ("penile bulb", "testes", "prostate")):
+            continue
+        if sex_low == "male" and any(f_org in organ_low for f_org in ("ovaries", "uterus", "vagina")):
             continue
 
         # Site match

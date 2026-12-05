@@ -55,6 +55,7 @@ a = Analysis(
         "app.services.output_guards",
         "app.services.pre_mdt_staging_agent",
         "app.services.reference_catalogue",
+        "app.services.resource_guard",
         "app.services.run_store",
         "app.services.simulation_controller",
         "app.services.staging_anatomy_service",

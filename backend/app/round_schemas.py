@@ -26,6 +26,32 @@ class ChairSummaryCards(StrictModel):
     consensus_percent: int = Field(default=0, ge=0, le=100)
 
 
+class RtPrescriptionOarRow(StrictModel):
+    target_or_oar: str = Field(min_length=1, max_length=160)
+    entry_type: Literal["target", "oar"] = "target"
+    dose_or_constraint: str = Field(min_length=1, max_length=160)
+    fractionation_or_metric: str = Field(default="", max_length=160)
+    technique_or_guideline: str = Field(default="", max_length=160)
+    clinical_note: str = Field(default="", max_length=400)
+
+
+class StructuredDissentItem(StrictModel):
+    dissenting_roles: list[str] = Field(default_factory=list, max_length=12)
+    core_clinical_disagreement: str = Field(min_length=2, max_length=600)
+    evidence_or_safety_basis: str = Field(default="", max_length=500)
+    resolution_or_clinical_trigger: str = Field(default="", max_length=500)
+
+
+class CitationAuditScorecard(StrictModel):
+    total_citations_detected: int = Field(default=0, ge=0)
+    verified_count: int = Field(default=0, ge=0)
+    unverified_count: int = Field(default=0, ge=0)
+    verification_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    verified_ids: list[str] = Field(default_factory=list, max_length=100)
+    flagged_ids: list[str] = Field(default_factory=list, max_length=100)
+    audit_status: Literal["verified", "partial", "flagged", "none"] = "none"
+
+
 class RoundTextRepairItem(StrictModel):
     """One server-selected narrative field to repair after a clinical-integrity flag."""
 
@@ -306,6 +332,8 @@ class FinalReportDraft(StrictModel):
     follow_up_plan: list[str] = Field(default_factory=list, max_length=20)
     follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
     summary_cards: ChairSummaryCards | None = None
+    rt_prescription_and_oar_table: list[RtPrescriptionOarRow] = Field(default_factory=list, max_length=25)
+    structured_dissent_report: list[StructuredDissentItem] = Field(default_factory=list, max_length=20)
 
 
 class FinalMDTReport(StrictModel):
@@ -338,6 +366,9 @@ class FinalMDTReport(StrictModel):
     follow_up_plan: list[str] = Field(default_factory=list, max_length=20)
     follow_up_plan_next_steps: list[str] = Field(default_factory=list, max_length=20)
     summary_cards: ChairSummaryCards | None = None
+    rt_prescription_and_oar_table: list[RtPrescriptionOarRow] = Field(default_factory=list, max_length=25)
+    structured_dissent_report: list[StructuredDissentItem] = Field(default_factory=list, max_length=20)
+    citation_audit_scorecard: CitationAuditScorecard | None = None
     case_data_integrity_flags: list[str] = Field(default_factory=list, max_length=20)
     evidence_retrieval_connected: bool = True
     safety_boundary: Literal["educational_simulation_only"] = "educational_simulation_only"

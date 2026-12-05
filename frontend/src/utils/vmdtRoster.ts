@@ -569,11 +569,40 @@ export function exportCaseAsPdf(
     <div class="pill">${item.consensusPercent}% Chair Consensus</div>
   </div>`;
 
+  const scorecard = item.citationAuditScorecard;
+  const citationAuditHtml = scorecard
+    ? `<div class="card">
+    <h2>Citation Audit Scorecard</h2>
+    <p><strong>Verified ${scorecard.verified_count}/${scorecard.total_citations_detected}</strong> &middot; ${Math.round(scorecard.verification_rate * 100)}% &middot; Status: ${escapeHtml(scorecard.audit_status.toUpperCase())}</p>
+    ${scorecard.verified_ids.length > 0 ? `<p class="meta">Verified: ${scorecard.verified_ids.slice(0, 12).map((id) => escapeHtml(id)).join(", ")}</p>` : ""}
+    ${scorecard.flagged_ids.length > 0 ? `<p class="meta" style="color:#b91c1c;">Flagged: ${scorecard.flagged_ids.map((id) => escapeHtml(id)).join(", ")}</p>` : ""}
+  </div>`
+    : "";
+
+  const rtRows = item.rtPrescriptionAndOarTable ?? [];
+  const rtTableHtml =
+    rtRows.length > 0
+      ? `<div class="card">
+    <h2>RT Prescription &amp; OAR Constraint Table</h2>
+    <table class="data-table">
+      <thead><tr><th>Type</th><th>Target / OAR</th><th>Dose / Limit</th><th>Fractionation / Metric</th><th>Technique / Guideline</th><th>Clinical Note</th></tr></thead>
+      <tbody>${rtRows
+        .map(
+          (row) =>
+            `<tr><td>${escapeHtml(row.entry_type.toUpperCase())}</td><td><strong>${escapeHtml(row.target_or_oar)}</strong></td><td>${escapeHtml(row.dose_or_constraint)}</td><td>${escapeHtml(row.fractionation_or_metric || "—")}</td><td>${escapeHtml(row.technique_or_guideline || "—")}</td><td>${escapeHtml(row.clinical_note || "—")}</td></tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+  </div>`
+      : "";
+
   const consensusBodyHtml = `
+  ${citationAuditHtml}
   <div class="card">
     <h2>Primary Recommendation</h2>
     <p>${escapeHtml(item.primaryRecommendation)}</p>
   </div>
+  ${rtTableHtml}
   <div class="card">
     <h2>Clinical Rationale</h2>
     <ul>${item.clinicalRationale.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
@@ -658,6 +687,17 @@ export function exportCaseAsPdf(
             .join("")}</ul></div>`
         : "";
 
+    const structuredDissentRows = item.structuredDissentReport ?? [];
+    const structuredDissentHtml =
+      structuredDissentRows.length > 0
+        ? `<div class="card"><h2>Structured Dissent &amp; Minority Report</h2><table class="data-table"><thead><tr><th>Roles</th><th>Core Clinical Disagreement</th><th>Basis</th><th>Clinical Trigger</th></tr></thead><tbody>${structuredDissentRows
+            .map(
+              (d) =>
+                `<tr><td>${escapeHtml(d.dissenting_roles.join(", ") || "—")}</td><td>${escapeHtml(d.core_clinical_disagreement)}</td><td>${escapeHtml(d.evidence_or_safety_basis || "—")}</td><td>${escapeHtml(d.resolution_or_clinical_trigger || "—")}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : "";
+
     const dissentHtml =
       item.dissentingViews && item.dissentingViews.length > 0
         ? `<div class="card"><h2>Dissenting &amp; Minority Views</h2><ul>${item.dissentingViews
@@ -697,6 +737,7 @@ export function exportCaseAsPdf(
             <tbody>${weightingRows}</tbody>
           </table>
         </div>
+        ${structuredDissentHtml}
         ${dissentHtml}
         ${redFlagsHtml}
       </div>`;

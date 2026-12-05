@@ -22,12 +22,13 @@ from app.agent_schemas import (
     EvidenceClaim,
     EvidenceSource,
 )
-from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_NUM_CTX
+from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_NUM_CTX, RADONC_OLLAMA_KEEP_ALIVE
 from app.schemas import SyntheticCase
 from app.services import evidence_retrieval, reference_catalogue
 from app.services.case_integrity import audit_unverified_case_claims, build_case_prompt_context, build_source_case_facts
 from app.services.gpu_telemetry import record_current_telemetry
 from app.services.llm.router import generate_structured_async
+from app.services.resource_guard import get_cpu_budget
 from app.services.llm.settings_store import resolve_tier_route
 
 logger = logging.getLogger(__name__)
@@ -132,9 +133,16 @@ async def get_ollama_status() -> dict[str, object]:
 
 
 def build_compact_case_fact_sheet(case: SyntheticCase, pre_staging: Any | None = None) -> str:
-    """Build a concise (<300 token) structured Case Fact Sheet listing all provided facts."""
+    """Build a mandatory LOCKED CLINICAL FACTS block for Rounds 1-4."""
+    if pre_staging is None:
+        try:
+            from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+            pre_staging = run_pre_mdt_staging_agent(case)
+        except Exception:
+            pre_staging = None
+
     settled_stage = getattr(case, "verified_stage", None)
-    if not settled_stage and pre_staging is not None:
+    if not settled_stage and pre_staging is not None and getattr(pre_staging, "status", "mapped") != "unmapped":
         settled_stage = getattr(pre_staging, "provisional_stage_label", None)
     if not settled_stage:
         t = getattr(case, "clinical_t_stage", None) or ""
@@ -142,21 +150,57 @@ def build_compact_case_fact_sheet(case: SyntheticCase, pre_staging: Any | None =
         m = getattr(case, "clinical_m_stage", None) or ""
         g = getattr(case, "stage_group", None) or ""
         settled_stage = f"{t} {n} {m}".strip() + (f" ({g})" if g else "")
+
+    expected_prefix = (
+        (getattr(pre_staging, "prefix_validation", None) or {}).get("expected_prefix")
+        if pre_staging is not None
+        else None
+    ) or "c"
     prog_stage = (
         getattr(case, "verified_prognostic_stage", None)
         or (getattr(pre_staging, "prognostic_stage_label", None) if pre_staging is not None else None)
     )
-    stage_line = f"{settled_stage or 'Unspecified'}" + (f" | Prognostic: {prog_stage}" if prog_stage else "")
+    stage_line = (
+        f"{settled_stage or 'Unspecified'} | expected_prefix: {expected_prefix}"
+        + (f" | Prognostic/Risk: {prog_stage}" if prog_stage else "")
+    )
+
+    biomarkers_list: list[str] = []
+    try:
+        from app.services.intake.clinical_parser import parse_clinical_intake_text
+        parsed_intake = parse_clinical_intake_text(case.case_summary or "", use_llm=False)
+        biomarkers_list = list((parsed_intake.get("extracted_fields") or {}).get("biomarkers") or [])
+        safety_flags = list(parsed_intake.get("safety_flags") or [])
+        ext_inv = list((parsed_intake.get("extracted_fields") or {}).get("relevant_investigations") or [])
+        ext_soc = list((parsed_intake.get("extracted_fields") or {}).get("social_context") or [])
+    except Exception:
+        safety_flags = []
+        ext_inv = []
+        ext_soc = []
+
+    inv_all = list(dict.fromkeys(list(getattr(case, "relevant_investigations", None) or []) + ext_inv))
+    soc_all = list(dict.fromkeys(list(getattr(case, "social_context", None) or []) + ext_soc))
+    high_flags = [
+        f"{f.get('code')}: {f.get('detail')}"
+        for f in safety_flags
+        if f.get("severity") in ("high", "critical")
+    ]
+
     lines = [
-        "COMPACT CASE FACT SHEET (Never claim a field is missing if it is listed below):",
+        "=== LOCKED CLINICAL FACTS (DO NOT CONTRADICT OR CLAIM AS MISSING) ===",
+        "Never claim a biomarker, lab value, imaging study, or staging workup is missing, unverified, or pending if it appears in LOCKED CLINICAL FACTS.",
         f"- Age / Sex: {case.age_years if case.age_years is not None else 'Not reported'} / {case.sex_at_birth or 'Not reported'}",
         f"- Primary Site: {case.primary_site or 'Not reported'}" + (f" ({case.anatomical_subsite})" if case.anatomical_subsite else ""),
-        f"- Histology & Biomarkers: {case.histology or 'Not reported'}",
-        f"- Locked Stage: {stage_line}",
+        f"- Histology: {case.histology or 'Not reported'}",
+        f"- Verified Biomarkers: {', '.join(biomarkers_list) or 'None documented'}",
+        f"- Locked STG-00 Stage: {stage_line}",
         f"- Performance Status: {case.performance_status or 'Not reported'}",
         f"- Comorbidities: {', '.join(case.relevant_comorbidities or []) or 'None reported'}",
         f"- Prior Treatment: {', '.join(case.prior_treatment or []) or 'None reported'}",
+        f"- Verified Labs & Imaging: {', '.join(inv_all) or (case.imaging_summary or 'See summary')}",
+        f"- Active High-Severity Safety Flags: {'; '.join(high_flags) or 'None'}",
         f"- Patient Goals: {', '.join(case.patient_goals or []) or 'Not reported'}",
+        f"- Social / Financial Constraints: {', '.join(soc_all) or 'Not reported'}",
         f"- Available Resources: {', '.join(case.resource_context or []) or 'Standard'}",
         f"- Unavailable Resources: {', '.join(getattr(case, 'unavailable_resources', None) or []) or 'None specified'}",
         f"- Known Unknowns: {', '.join(case.known_unknowns or []) or 'None specified'}",
@@ -210,7 +254,9 @@ async def generate_agent_assessment(
     elif evidence_context:
         evidence_instruction = (
             "Verified evidence retrieval is active. Ground your reasoning in the provided verified evidence passages "
-            "and cite only their exact [source_id: <ID>] tags. Do not invent citations, URLs, or unsupported claims."
+            "and cite ONLY their exact `[source_id: <ID>]` strings from the provided Evidence Bundle. "
+            "NEVER invent pseudo-IDs (such as `ZBI-Principles`, `SDOH-TravelBarrier`, or abbreviated/ellipsis IDs) "
+            "or unsupported claims."
         )
         prompt_evidence = f"\n\n{evidence_context}"
     else:
@@ -352,11 +398,12 @@ async def generate_agent_assessment(
             "format": schema,
             "stream": False,
             "think": False,
-            "keep_alive": "30m",
+            "keep_alive": RADONC_OLLAMA_KEEP_ALIVE,
             "options": {
                 "temperature": 0.4,
                 "num_predict": 1800,
                 "num_ctx": OLLAMA_NUM_CTX,
+                "num_thread": get_cpu_budget(),
             },
         }
 
@@ -410,7 +457,42 @@ async def generate_agent_assessment(
         tok in site_str.lower()
         for tok in ["tonsil", "oropharynx", "larynx", "glott", "pharynx", "oral", "tongue", "nasopharynx", "hypopharynx", "head"]
     )
-    if profile.get("agent_id") == "RO-01" and is_hn_case:
+    is_oral_cavity_case = (
+        any(tok in f"{site_str} {subsite_str}".lower() for tok in ("oral", "tongue"))
+        and not any(tok in f"{site_str} {subsite_str}".lower() for tok in ("base of tongue", "oropharynx"))
+    )
+    if profile.get("agent_id") == "RO-01" and is_hn_case and is_oral_cavity_case:
+        lines = [
+            f"For this {age_str}-year-old {sex_phrase} with {site_str.lower()}{subsite_str}{stage_clause}{comorb_clause}, the recognized oral cavity radiation oncology guidelines recommend:",
+        ]
+        oral_specs = [
+            ("NCCN", "NCCN-ORAL-CAVITY-2026", "Category 1", "Primary surgical resection with selective neck dissection is the Category 1 standard of care, followed by risk-adapted adjuvant PORT (60-66 Gy in 30-33 fx)."),
+            ("EORTC/RTOG", "EORTC-22931", "Category 1", "Concurrent cisplatin (100 mg/m2 q3w or 40 mg/m2 weekly) is added to adjuvant PORT ONLY for positive surgical margins or extranodal extension (ENE) per EORTC-22931 and RTOG-9501."),
+            ("ESTRO", "ESTRO-EORTC-HN-2023", "Consensus Standard", "Postoperative elective neck nodal delineation must adhere to standardized consensus boundaries with tailored contralateral coverage."),
+            ("AROI", "AROI-ICMR-HN-2023", "Consensus Recommendation", "Intensive mucositis monitoring, speech/swallowing rehabilitation, and proactive nutritional support are essential during postoperative radiotherapy."),
+        ]
+        for soc_name, def_id, def_cat, def_text in oral_specs:
+            lines.append(f"- {soc_name} - {def_text} ({def_cat}) [source_id: {def_id}]")
+        synth_rec = (
+            "upfront primary surgical resection with selective neck dissection per NCCN-ORAL-CAVITY-2026, "
+            "followed by risk-adapted adjuvant PORT (60-66 Gy in 30-33 fractions) adding concurrent cisplatin "
+            "(100 mg/m2 q3w or 40 mg/m2 weekly) ONLY for positive margins or ENE (EORTC-22931, RTOG-9501), "
+            "with ESTRO-EORTC-HN-2023 nodal delineation and AROI-ICMR-HN-2023 supportive care."
+        )
+        lines.append(f"\nSynthesizing these recommendations, I suggest {synth_rec}")
+        draft.preferred_educational_option = "\n".join(lines)
+        draft.perspective_summary = (
+            f"Across NCCN, EORTC-22931/RTOG-9501, ESTRO, and AROI guidelines, primary surgical resection plus neck dissection "
+            f"followed by risk-adapted adjuvant PORT (adding concurrent cisplatin only for positive margins or ENE) is the standard "
+            f"for this {age_str}-year-old {sex_phrase} with {site_str.lower()}{subsite_str}{stage_paren}."
+        )
+        draft.provisional_conclusion = (
+            f"Synthesizing NCCN-ORAL-CAVITY-2026, EORTC-22931/RTOG-9501, ESTRO-EORTC-HN-2023, and AROI-ICMR-HN-2023 for this "
+            f"{age_str}-year-old {sex_phrase} with {site_str.lower()}{subsite_str}{stage_paren}, I recommend primary surgical resection "
+            f"plus selective neck dissection followed by risk-adapted adjuvant PORT (60-66 Gy / 30-33 fx; concurrent cisplatin only if positive margins or ENE). "
+            f"The detailed multi-society breakdown is reported in the preferred educational option."
+        )
+    elif profile.get("agent_id") == "RO-01" and is_hn_case:
         lines = [
             f"For this {age_str}-year-old {sex_phrase} with {site_str.lower()}{subsite_str}{stage_clause}{comorb_clause}, the recognized radiation oncology society guidelines recommend:",
         ]

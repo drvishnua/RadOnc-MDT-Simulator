@@ -70,7 +70,11 @@ def stage_thoracic(case: SyntheticCase, features: StagingFeaturePayload, is_sclc
         n = "N0"
         findings.append("No regional lymphadenopathy (N0)")
     elif features.nodal_positive is True:
-        if features.nodal_laterality in ("contralateral", "bilateral") or "supraclavicular" in combined and "no supraclavicular" not in combined:
+        import re
+        if features.nodal_laterality in ("contralateral", "bilateral") or (
+            "supraclavicular" in combined
+            and not re.search(r"\bno\s+(?:palpable\s+|suspicious\s+|fdg-avid\s+)?supraclavicular\b", combined)
+        ):
             n = "N3"
         elif any(k in combined for k in ("mediastinal lymphadenopathy", "mediastinal lymph node", "mediastinal node", "station 4r", "station 4l", "stations 4r", "station 7", "subcarinal")) and features.nodal_laterality != "contralateral":
             n = "N2"

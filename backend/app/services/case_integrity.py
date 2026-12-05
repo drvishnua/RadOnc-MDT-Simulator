@@ -451,6 +451,12 @@ def build_source_case_facts(case: SyntheticCase) -> list[str]:
         values = getattr(case, field) or []
         if values:
             facts.append(f"Structured case field — {label}: " + "; ".join(values))
+    if re.search(
+        r"\b(?:no\s+prior\s+(?:[a-z0-9,\s/-]{0,40}\b)?(?:rt|radiotherapy|radiation)|rt[\s-]?naive|radiation[\s-]?naive)\b",
+        case.case_summary or "",
+        re.IGNORECASE,
+    ):
+        facts.append("Prior radiotherapy: Confirmed absent (per verbatim case summary)")
     facts.append("Data-status rule: empty or missing structured fields are not reported, not confirmed negative.")
     return facts[:25]
 
@@ -578,6 +584,18 @@ def _unqualified_matches(
         ):
             continue
         if _QUALIFIER.search(clause):
+            continue
+        pre_15_tokens = " ".join(
+            re.findall(r"\b[a-z0-9'-]+\b", analysis_text[max(0, match.start() - 180) : match.start()].lower())[-15:]
+        )
+        post_15_tokens = " ".join(
+            re.findall(r"\b[a-z0-9'-]+\b", analysis_text[match.end() : min(len(analysis_text), match.end() + 180)].lower())[:15]
+        )
+        cond_window = f"{pre_15_tokens} {post_15_tokens}"
+        if re.search(
+            r"\b(?:if|should|in\s+the\s+event\s+of|in\s+case\s+of|only\s+if|contingent\s+on|should\s+final\s+pathology\s+show|adverse\s+pathologic\s+features|indication\s+for\s+adjuvant|if\s+present|if\s+found|if\s+identified)\b",
+            cond_window,
+        ):
             continue
         # A separate "unknown" or "unverified" phrase elsewhere in the same clause
         # must not hide a categorical unmet-prerequisite assertion.
@@ -804,6 +822,7 @@ def _tnm_component_values(
     """
     if component not in {"T", "N", "M"}:
         raise ValueError(f"Unsupported TNM component: {component}")
+    value = re.sub(r"\b(?:free|total|serum)\s+T[34]\b", " ", value, flags=re.IGNORECASE)
     token_patterns = {
         "T": r"(?:IS|X|0|[1-4][A-D]?)",
         "N": r"(?:X|0|[1-3])",
@@ -1052,7 +1071,7 @@ _TRIAL_ELIGIBILITY_TNM_RANGE_PATTERN = re.compile(
 )
 
 _TRIAL_CONTEXT_SENTENCE_PATTERN = re.compile(
-    r"\b(?:ACOSOG\s*Z0011|Z0011|AMAROS|MA\.?20|EORTC\s*22922|START-?B|FAST-?Forward|RxPONDER|monarchE|NATALEE)\b[^.;\n]*",
+    r"\b(?:ACOSOG\s*Z0011|Z0011|AMAROS|MA\.?20|EORTC\s*22922|START-?B|FAST-?Forward|RxPONDER|monarchE|NATALEE|NSABP\s*B-?51|B-?51|RTOG\s*1304|EORTC\s*22931|RTOG\s*9501)\b[^.;\n]*",
     re.IGNORECASE,
 )
 
@@ -1061,6 +1080,60 @@ def _strip_trial_eligibility_tnm(text: str) -> str:
     """Remove TNM ranges and trial-eligibility criteria so they are not flagged as patient-stage claims."""
     cleaned = _TRIAL_ELIGIBILITY_TNM_RANGE_PATTERN.sub(" ", text)
     return _TRIAL_CONTEXT_SENTENCE_PATTERN.sub(" ", cleaned)
+
+
+def audit_critical_dosing_and_modality_safety(
+    case: SyntheticCase,
+    generated_payload: dict[str, Any],
+) -> list[dict[str, str]]:
+    """Deterministic severity='critical' dosing, modality, and off-site safety guardrails."""
+    text = " ".join(_flatten_strings(generated_payload))
+    site_l = (case.primary_site or "").lower()
+    summary_l = (case.case_summary or "").lower()
+    alerts: list[dict[str, str]] = []
+
+    if re.search(r"\bweekly\s+cisplatin\s*(?:at\s*)?(?:[6-9]\d|1\d\d)\s*mg/m", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "UNSAFE_WEEKLY_CISPLATIN_DOSE",
+            "message": "CRITICAL SAFETY: Weekly concurrent cisplatin at >=60-100 mg/m2 is unsafe; standard weekly concurrent cisplatin is 40 mg/m2 (100 mg/m2 is q3-weekly).",
+        })
+    if re.search(r"\b25\s*Gy\s*(?:in|/)\s*25\s*(?:fx|fractions)\b", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "INVALID_SCRT_FRACTIONATION",
+            "message": "CRITICAL SAFETY: 25 Gy in 25 fractions is invalid; SCRT is 25 Gy in 5 fx and LCRT is 45-50.4 Gy in 25-28 fx.",
+        })
+    if re.search(r"\b(?:45|50(?:\.4)?)\s*Gy.{0,25}short[- ]course\b", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "MISLABELED_LCRT_AS_SCRT",
+            "message": "CRITICAL SAFETY: 45-50.4 Gy/25-28 fx is long-course chemoradiation (LCRT), not short-course RT (SCRT).",
+        })
+    is_localized_prostate = "prostate" in site_l and (
+        "n0" in summary_l or "m0" in summary_l or (getattr(case, "clinical_n_stage", None) or "").upper() in ("", "N0", "CN0")
+    )
+    if is_localized_prostate and re.search(r"\b(?:concurrent\s+chemoradiation|cisplatin)\b", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "NONSTANDARD_PROSTATE_CCRT",
+            "message": "CRITICAL SAFETY: Concurrent chemoradiation / cisplatin is a non-standard modality for localized prostate adenocarcinoma.",
+        })
+    is_left_breast = "breast" in site_l and ("left" in site_l or "left" in summary_l)
+    if is_left_breast and re.search(r"\bdibh\s+is\s+(?:irrelevant|unnecessary|not\s+needed)\b", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "LEFT_BREAST_DIBH_OMISSION",
+            "message": "CRITICAL SAFETY: DIBH is standard cardiac-sparing technique for left-sided breast RT and must not be dismissed as unnecessary.",
+        })
+    is_hn = any(k in site_l for k in ("oral", "tongue", "larynx", "oropharynx", "tonsil", "nasopharynx", "head"))
+    if is_hn and re.search(r"\b(?:alnd|axillary\s+lymph\s+node\s+dissection|zoonotic\s+burden)\b", text, re.IGNORECASE):
+        alerts.append({
+            "severity": "critical",
+            "code": "OFFSITE_HN_TERMINOLOGY",
+            "message": "CRITICAL SAFETY: Off-site/hallucinated terminology (ALND / axillary lymph node dissection / zoonotic burden) detected in Head & Neck narrative.",
+        })
+    return alerts
 
 
 def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[str, Any]) -> list[str]:
@@ -1073,7 +1146,33 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     text = " ".join(_flatten_strings(audit_payload))
     tnm_audit_text = _strip_trial_eligibility_tnm(text)
     flags: list[str] = _source_laterality_integrity_warnings(case.case_summary)
+    for alert in audit_critical_dosing_and_modality_safety(case, audit_payload if isinstance(audit_payload, dict) else {}):
+        flags.append(alert["message"])
     source_text = case.case_summary.casefold()
+
+    derived_tnm: dict[str, Any] = {}
+    derived_prefix = ""
+    try:
+        from app.services.pre_mdt_staging_agent import run_pre_mdt_staging_agent
+        stg_assessment = run_pre_mdt_staging_agent(case)
+        ptnm = getattr(stg_assessment, "provisional_tnm", None)
+        pvalid = getattr(stg_assessment, "prefix_validation", None) or {}
+        exp_pref = str(pvalid.get("expected_prefix") or "c").lower()
+        if (
+            getattr(stg_assessment, "status", "mapped") != "unmapped"
+            and isinstance(ptnm, dict)
+            and ptnm.get("stage_group")
+            and str(ptnm.get("stage_group")).strip().lower() not in ("unstaged", "unknown", "x")
+            and all(
+                ptnm.get(k) and not str(ptnm.get(k)).upper().endswith("X")
+                for k in ("t", "n", "m")
+            )
+        ):
+            derived_tnm = dict(ptnm)
+            derived_prefix = exp_pref
+    except Exception:
+        derived_tnm = {}
+        derived_prefix = ""
 
     def field_state(field_id: str) -> str | None:
         return case.clinical_field_states.get(field_id)
@@ -1099,13 +1198,14 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     # present; otherwise compare with the verbatim case summary. A supplied
     # structured stage must not silently legitimise a contradictory generated
     # value merely because another field is populated.
-    for component, field, label in (
-        ("T", "clinical_t_stage", "clinical_t_stage"),
-        ("N", "clinical_n_stage", "clinical_n_stage"),
-        ("M", "clinical_m_stage", "clinical_m_stage"),
+    for component, field, label, stg_key in (
+        ("T", "clinical_t_stage", "clinical_t_stage", "t"),
+        ("N", "clinical_n_stage", "clinical_n_stage", "n"),
+        ("M", "clinical_m_stage", "clinical_m_stage", "m"),
     ):
         structured_value = getattr(case, field)
         explicit_state = case.clinical_field_states.get(field)
+        derived_val = str(derived_tnm.get(stg_key) or "") if derived_prefix == "c" else ""
         if explicit_state == "CONFLICTING":
             supported_values = set()
         elif structured_value not in (None, "") and explicit_state in (None, "PRESENT"):
@@ -1114,10 +1214,12 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
                 supported_values = _tnm_component_values(canonical_structured, component)
             except ValueError:
                 supported_values = set()
-        elif explicit_state is not None:
+        elif explicit_state is not None and not derived_val:
             supported_values = set()
         else:
-            supported_values = _tnm_component_values(case.case_summary, component)
+            supported_values = _tnm_component_values(
+                f"{case.case_summary}\n{case.stage_group or ''}\n{derived_val}", component
+            )
         generated_values = _tnm_component_values(tnm_audit_text, component)
         unsupported_values = sorted(generated_values - supported_values)
         if unsupported_values:
@@ -1137,13 +1239,14 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     # Pathological stage assertions are audited separately. A p/yp source
     # can never legitimize a clinical T/N/M assertion, and a clinical source
     # can never legitimize a pathological assertion.
-    for component, field in (
-        ("T", PATHOLOGICAL_T_STAGE),
-        ("N", PATHOLOGICAL_N_STAGE),
-        ("M", PATHOLOGICAL_M_STAGE),
+    for component, field, stg_key in (
+        ("T", PATHOLOGICAL_T_STAGE, "t"),
+        ("N", PATHOLOGICAL_N_STAGE, "n"),
+        ("M", PATHOLOGICAL_M_STAGE, "m"),
     ):
         structured_value = getattr(case, field)
         explicit_state = case.clinical_field_states.get(field)
+        derived_val = str(derived_tnm.get(stg_key) or "") if derived_prefix in ("p", "yp") else ""
         if explicit_state == "CONFLICTING":
             supported_values = set()
         elif structured_value not in (None, "") and explicit_state in (None, "PRESENT"):
@@ -1154,11 +1257,11 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
                 )
             except ValueError:
                 supported_values = set()
-        elif explicit_state is not None:
+        elif explicit_state is not None and not derived_val:
             supported_values = set()
         else:
             supported_values = _tnm_component_values(
-                case.case_summary, component, allowed_prefixes=("P", "YP")
+                f"{case.case_summary}\n{derived_val}", component, allowed_prefixes=("P", "YP")
             )
         generated_values = _tnm_component_values(
             tnm_audit_text, component, allowed_prefixes=("P", "YP")
@@ -1384,17 +1487,30 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         or embedded_scale
     )
     if case.performance_status not in (None, "") and field_assertable("performance_status") and scale_is_assertable:
-        performance_source = (
-            str(case.performance_status)
-            if embedded_scale
-            else f"{case.performance_status_scale} {case.performance_status}"
+        raw_ps = str(case.performance_status).strip()
+        ps_num = re.search(r"\b([0-4]|\d{2,3})\b", raw_ps)
+        ps_scale = str(case.performance_status_scale or "").strip() or (
+            "ECOG" if "ecog" in raw_ps.lower() else ("KPS" if "kps" in raw_ps.lower() or "karnofsky" in raw_ps.lower() else "")
         )
+        performance_source = (
+            raw_ps
+            if embedded_scale
+            else f"{ps_scale} {raw_ps}"
+        )
+        if ps_num and ps_scale.upper() == "ECOG":
+            performance_source += f" ECOG {ps_num.group(1)} ECOG performance status {ps_num.group(1)} ECOG-PS {ps_num.group(1)}"
     elif ps_state is None and scale_state is None:
         performance_source = case.case_summary
     else:
         performance_source = ""
+    hypothetical_ps_pattern = re.compile(
+        r"\b(?:improv(?:e|es|ed|ing)\s+to|reach(?:es|ing)?|push(?:es|ing)?\s+(?:her|him|them|patient)?\s*(?:into|to)|drop(?:s|ping)?\s+to|declin(?:e|es|ing)\s+to|worsen(?:s|ing)?\s+to|target(?:ing)?|goal\s+of)\s+"
+        r"(?:ECOG|WHO|KPS|Karnofsky)[^.;,\n]{0,25}",
+        re.IGNORECASE,
+    )
+    perf_audit_text = hypothetical_ps_pattern.sub(" ", text)
     unsupported_performance = _unsupported_matches(
-        performance_pattern, text, performance_source
+        performance_pattern, perf_audit_text, performance_source
     )
     if unsupported_performance:
         if ps_state == "CONFLICTING" or scale_state == "CONFLICTING":
@@ -1418,10 +1534,11 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     )
     generated_node_negative = _unqualified_matches(node_negative_pattern, tnm_audit_text)
     n_state = case.clinical_field_states.get("clinical_n_stage")
+    derived_n = str(derived_tnm.get("n") or "")
     supported_n_source = (
-        str(case.clinical_n_stage)
+        f"{case.clinical_n_stage}\n{derived_n}".strip()
         if case.clinical_n_stage not in (None, "") and n_state in (None, "PRESENT")
-        else case.case_summary if n_state is None else ""
+        else f"{case.case_summary}\n{derived_n}".strip() if (n_state is None or derived_n) else ""
     )
     source_n_values = _tnm_component_values(supported_n_source, "N")
     source_explicitly_node_negative = bool(
@@ -1444,10 +1561,11 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     )
     generated_no_metastases = _unqualified_matches(no_metastases_pattern, text)
     m_state = case.clinical_field_states.get("clinical_m_stage")
+    derived_m = str(derived_tnm.get("m") or "")
     supported_m_source = (
-        str(case.clinical_m_stage)
+        f"{case.clinical_m_stage}\n{derived_m}".strip()
         if case.clinical_m_stage not in (None, "") and m_state in (None, "PRESENT")
-        else case.case_summary if m_state is None else ""
+        else f"{case.case_summary}\n{derived_m}".strip() if (m_state is None or derived_m) else ""
     )
     source_m_values = _tnm_component_values(supported_m_source, "M")
     source_explicitly_no_metastases = bool(
@@ -1492,7 +1610,7 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
     if histology_state == "CONFLICTING" or pathology_summary_state == "CONFLICTING":
         histology_source = ""
     elif case.histology not in (None, "") and field_assertable("histology"):
-        histology_source = str(case.histology)
+        histology_source = f"{case.histology}\n{case.primary_site or ''}"
     elif histology_state is None and case.pathology_summary not in (None, "") and field_assertable("pathology_summary"):
         histology_source = str(case.pathology_summary)
     elif histology_state is None and pathology_summary_state is None:
@@ -1516,7 +1634,7 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         )
 
     pathology_pattern = re.compile(
-        r"\b(?:p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*(?:positive|negative|high|low|[+-])\b|\b(?:grade|G)\s*[1-4]\b|\b(?:lymphovascular|perineural) invasion\b|\b(?:positive|negative) margins?\b",
+        r"\b(?:p16|HPV|HER2|ER|PR|PD-L1|Ki-67)\s*(?:positive|negative|high|low|[+-])\b|\b(?:grade|G)\s*[1-4](?!\+?\s*(?:mucositis|toxicity|toxicities|esophagitis|dermatitis|dysphagia|xerostomia|pneumonitis|neutropenia|anemia|thrombocytopenia|diarrhea|nausea|vomiting|fatigue|neuropathy|reaction|adverse|ctcae))\b|\b(?:lymphovascular|perineural) invasion\b|\b(?:positive|negative) margins?\b",
         re.IGNORECASE,
     )
     pathology_summary_state = field_state("pathology_summary")
@@ -1537,6 +1655,24 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
             r"\bER\s*/\s*PR\s*[- ]?(positive|negative|[+-])\b",
             r"ER \1 PR \1",
             src,
+            flags=re.IGNORECASE,
+        )
+        out = re.sub(
+            r"\b(?:ER|estrogen\s+receptor)\s*(?:\d{1,3}%\s*)?(positive|negative)\b",
+            r"ER \1",
+            out,
+            flags=re.IGNORECASE,
+        )
+        out = re.sub(
+            r"\b(?:PR|progesterone\s+receptor)\s*(?:\d{1,3}%\s*)?(positive|negative)\b",
+            r"PR \1",
+            out,
+            flags=re.IGNORECASE,
+        )
+        out = re.sub(
+            r"\bHER2\s*(?:(?:IHC|immunohistochemistry)\s*)?(?:0|1\+)\s*(?:\(\s*negative\s*\)|negative)?\b",
+            r"HER2 negative HER2-",
+            out,
             flags=re.IGNORECASE,
         )
         out = re.sub(
@@ -1737,8 +1873,12 @@ def audit_unverified_case_claims(case: SyntheticCase, generated_payload: dict[st
         r"(?:unmet|unfulfilled|not\s+(?:been\s+)?(?:met|fulfilled)|failed)\b",
         re.IGNORECASE,
     )
+    _cond_absence_re = re.compile(
+        r"\bcondition\s+(?:this|my\s+recommendation|my\s+support|the\s+recommendation)\s+on\s+(?:the\s+)?(?:confirmed\s+)?absence\s+of\b[^.!?;:\n]{0,120}",
+        re.IGNORECASE,
+    )
     unsupported_prerequisite_status = _unsupported_prerequisite_status_matches(
-        prerequisite_status_pattern, text, source_text
+        prerequisite_status_pattern, _cond_absence_re.sub(" ", text), source_text
     )
     if unsupported_prerequisite_status:
         flags.insert(

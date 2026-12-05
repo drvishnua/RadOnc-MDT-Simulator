@@ -17,21 +17,38 @@ import type { ArchivedCase } from "../virtualMdtTypes.js";
 interface Page6PastCasesProps {
   cases: ArchivedCase[];
   onBackToHall: () => void;
+  onJumpToLiveHall?: (c: ArchivedCase) => void;
   onOpenDecision: (c: ArchivedCase) => void;
   onReviewTranscript: (c: ArchivedCase) => void;
   onCloneRerun: (c: ArchivedCase) => void;
+  onResumePreMdt?: (c: ArchivedCase) => void;
   onExportPdf: (c: ArchivedCase) => void;
   onExportCompletePdf: (c: ArchivedCase) => void;
   onExportJson: (c: ArchivedCase) => void;
   onDeleteCase: (id: string) => void;
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode {
+  const parts = String(text || "").split(/\*\*([^*]+)\*\*/g);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
+        {part}
+      </strong>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    ),
+  );
+}
+
 export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   cases,
   onBackToHall,
+  onJumpToLiveHall,
   onOpenDecision,
   onReviewTranscript,
   onCloneRerun,
+  onResumePreMdt,
   onExportPdf,
   onExportCompletePdf,
   onExportJson,
@@ -44,6 +61,7 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   const [dateOrder, setDateOrder] = useState<"desc" | "asc">("desc");
   const [selectedId, setSelectedId] = useState<string | null>(cases[0]?.id ?? null);
   const [deleteTarget, setDeleteTarget] = useState<ArchivedCase | null>(null);
+  const [showAllPanelists, setShowAllPanelists] = useState(false);
 
   const siteOptions = useMemo(
     () => Array.from(new Set(cases.map((c) => c.primarySite))).sort(),
@@ -65,11 +83,15 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
         const matchesConsensus = c.consensusPercent >= minConsensus;
         return matchesQuery && matchesSite && matchesStatus && matchesConsensus;
       })
-      .sort((a, b) =>
-        dateOrder === "desc"
-          ? b.createdAt.localeCompare(a.createdAt)
-          : a.createdAt.localeCompare(b.createdAt),
-      );
+      .sort((a, b) => {
+        if (dateOrder === "desc") {
+          const aLive = a.status === "Running" || a.status === "Paused" ? 1 : 0;
+          const bLive = b.status === "Running" || b.status === "Paused" ? 1 : 0;
+          if (aLive !== bLive) return bLive - aLive;
+          return b.createdAt.localeCompare(a.createdAt);
+        }
+        return a.createdAt.localeCompare(b.createdAt);
+      });
   }, [cases, search, siteFilter, statusFilter, minConsensus, dateOrder]);
 
   const selectedCase =
@@ -100,7 +122,7 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   return (
     <section
       aria-label="Past Cases Archive"
-      className="flex flex-1 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       {/* Toolbar & Filter Strip */}
       <div className="flex shrink-0 flex-wrap items-center gap-2.5 px-6 py-3">
@@ -145,8 +167,12 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
           className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           <option value="">Status: All</option>
+          <option value="Running">Running</option>
+          <option value="Paused">Paused</option>
+          <option value="Pre-MDT Saved">Pre-MDT Saved</option>
           <option value="Completed">Completed</option>
           <option value="Stopped Early">Stopped Early</option>
+          <option value="Failed">Failed</option>
         </select>
 
         <select
@@ -189,13 +215,13 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
       </div>
 
       {/* Split Master-Detail Workspace */}
-      <div className="grid min-h-0 flex-1 grid-cols-12 gap-5 px-6 pb-5">
+      <div className="grid min-h-0 flex-1 grid-cols-12 gap-5 overflow-hidden px-6 pb-5">
         {/* Left (~42%): Scrollable Master List */}
         <div
           tabIndex={0}
           onKeyDown={handleListKeyDown}
           aria-label="Archived cases list"
-          className="mdt-scroll col-span-12 space-y-3 overflow-y-auto pr-1 focus:outline-none lg:col-span-5"
+          className="mdt-scroll col-span-12 min-h-0 space-y-3 overflow-y-auto pb-6 pr-1 focus:outline-none lg:col-span-5"
         >
           {filteredCases.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white/80 p-8 text-center dark:border-slate-800 dark:bg-slate-900/60">
@@ -224,13 +250,29 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                       {c.caseCode}
                     </span>
                     <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        c.status === "Completed"
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        c.status === "Running"
+                          ? "bg-emerald-500/20 text-emerald-700 ring-1 ring-emerald-500/40 dark:text-emerald-300"
+                          : c.status === "Paused"
+                            ? "bg-amber-500/20 text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
+                            : c.status === "Completed"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : c.status === "Pre-MDT Saved"
+                                ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                                : c.status === "Failed"
+                                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                       }`}
                     >
-                      {c.status}
+                      {c.status === "Running" && (
+                        <span className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                        </span>
+                      )}
+                      {c.status === "Running" || c.status === "Paused"
+                        ? `${c.status} (R${c.activeRound ?? 1})`
+                        : c.status}
                     </span>
                   </div>
                   <div className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -239,8 +281,20 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                   <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {c.diagnosis} • {c.stage}
                   </div>
+                  {(c.status === "Running" || c.status === "Paused") && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                      <span>
+                        R{c.activeRound ?? 1} • {c.completedAgentsCount ?? 0}/{c.totalAgentsCount ?? 38} specialists
+                      </span>
+                      {c.activeSpeakerId && (
+                        <span className="truncate font-semibold">
+                          Speaking: {c.activeSpeakerId}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {c.primaryRecommendation}
+                    {c.primaryRecommendation.replace(/\*\*([^*]+)\*\*/g, "$1")}
                   </p>
                 </button>
               );
@@ -249,7 +303,7 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
         </div>
 
         {/* Right (~58%): Selected Case Detail Preview */}
-        <div className="col-span-12 flex min-h-0 flex-col rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-sky-400/20 dark:bg-slate-900/78 dark:backdrop-blur-md lg:col-span-7">
+        <div className="col-span-12 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-sky-400/20 dark:bg-slate-900/78 dark:backdrop-blur-md lg:col-span-7">
           {selectedCase ? (
             <AnimatePresence mode="wait">
               <motion.div
@@ -261,8 +315,8 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                 className="flex min-h-0 flex-1 flex-col"
               >
                 {/* Preview Header */}
-                <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-                  <div>
+                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
                         {selectedCase.caseCode} • {selectedCase.patientName}, {selectedCase.ageSex}
@@ -274,16 +328,36 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                       {selectedCase.createdAt} • {selectedCase.primarySite} • {selectedCase.diagnosis}
                     </p>
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {selectedCase.participatingAgents.map((ag) => (
-                        <span
-                          key={ag.id}
-                          className="rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-sky-300"
-                        >
-                          {ag.name} ({ag.specialty})
-                        </span>
-                      ))}
-                    </div>
+                    {selectedCase.participatingAgents.length > 0 && (
+                      <div className="mt-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-sky-300">
+                            {selectedCase.participatingAgents.length} panelists participated
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllPanelists((prev) => !prev)}
+                            className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-sky-400"
+                          >
+                            {showAllPanelists
+                              ? "Hide panelists"
+                              : `Show all ${selectedCase.participatingAgents.length} panelists`}
+                          </button>
+                        </div>
+                        {showAllPanelists && (
+                          <div className="mdt-scroll mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                            {selectedCase.participatingAgents.map((ag) => (
+                              <span
+                                key={ag.id}
+                                className="rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-sky-300"
+                              >
+                                {ag.name} ({ag.specialty})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Circular Consensus Progress Ring */}
@@ -321,13 +395,88 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                 </div>
 
                 {/* Scrollable Body */}
-                <div className="mdt-scroll flex-1 space-y-4 overflow-y-auto px-6 py-4 text-sm">
+                <div className="mdt-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4 pb-6 text-sm">
+                  {(selectedCase.status === "Running" || selectedCase.status === "Paused") && (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 dark:bg-emerald-500/15">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                            {selectedCase.status === "Running" && (
+                              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-500" />
+                            )}
+                            Live Simulation • Round {selectedCase.activeRound ?? 1} of 4
+                          </div>
+                          <p className="mt-1 text-xs text-slate-700 dark:text-slate-200">
+                            Progress:{" "}
+                            <span className="font-semibold">
+                              {selectedCase.completedAgentsCount ?? 0} / {selectedCase.totalAgentsCount ?? 38}
+                            </span>{" "}
+                            specialists completed
+                            {selectedCase.activeSpeakerId
+                              ? ` • Speaking: ${selectedCase.activeSpeakerId}${
+                                  selectedCase.activeSpeakerName
+                                    ? ` (${selectedCase.activeSpeakerName})`
+                                    : ""
+                                }`
+                              : ""}
+                          </p>
+                        </div>
+                        {onJumpToLiveHall && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToLiveHall(selectedCase)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow hover:bg-emerald-500"
+                          >
+                            Jump to Live Hall
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-950/15 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                ((selectedCase.completedAgentsCount ?? 0) /
+                                  Math.max(1, selectedCase.totalAgentsCount ?? 38)) *
+                                  100,
+                              ),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+
+                      {selectedCase.livePartialOpinions && selectedCase.livePartialOpinions.length > 0 && (
+                        <div className="mt-3 space-y-1.5">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                            Latest Specialist Opinions
+                          </div>
+                          <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                            {selectedCase.livePartialOpinions.map((op) => (
+                              <div
+                                key={op.agentId}
+                                className="rounded-lg border border-emerald-500/20 bg-white/80 px-2.5 py-1.5 text-xs dark:bg-slate-900/70"
+                              >
+                                <span className="font-semibold text-slate-900 dark:text-white">
+                                  {op.agentId} ({op.agentName}):{" "}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">{op.conclusion}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <h2 className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-sky-400">
                       MDT Recommendation
                     </h2>
                     <p className="mt-1 text-sm leading-relaxed text-slate-800 dark:text-slate-100">
-                      {selectedCase.primaryRecommendation}
+                      {renderInlineMarkdown(selectedCase.primaryRecommendation)}
                     </p>
                   </div>
 
@@ -357,6 +506,24 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
                 {/* Sticky Bottom 5-Action Bar */}
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-6 py-3 rounded-b-2xl dark:border-slate-800 dark:bg-slate-900/90">
                   <div className="flex flex-wrap items-center gap-2">
+                    {(selectedCase.status === "Running" || selectedCase.status === "Paused") && onJumpToLiveHall && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToLiveHall(selectedCase)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-500"
+                      >
+                        Jump to Live Hall
+                      </button>
+                    )}
+                    {selectedCase.status === "Pre-MDT Saved" && (
+                      <button
+                        type="button"
+                        onClick={() => (onResumePreMdt ? onResumePreMdt(selectedCase) : onCloneRerun(selectedCase))}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-500"
+                      >
+                        Resume / Run MDT
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenDecision(selectedCase)}

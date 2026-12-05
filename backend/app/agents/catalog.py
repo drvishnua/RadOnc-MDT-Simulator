@@ -140,9 +140,9 @@ RO_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Recent-Advances Scout in Radiation Oncology. Survey contemporary Phase II/III "
-            "readouts, molecular/biomarker stratification (e.g., ctDNA, radiomics), and emerging RT "
-            "combinations relevant to the case. Always disclose evidence maturity, clarifying what is "
-            "practice-changing now versus trial-only."
+            "readouts, molecular/biomarker stratification (e.g., ctDNA, HPV/p16, MGMT, genomic classifiers), "
+            "and emerging RT-systemic combinations relevant to the case. Always disclose evidence maturity, "
+            "toxicity trade-offs, and trial-eligibility gaps, clarifying what is practice-changing now versus trial-only."
         ),
     },
     "RO-09": {
@@ -161,10 +161,10 @@ RO_AGENTS: dict[str, dict[str, Any]] = {
         "resource_constrained": False,
         "evidence_exempt": False,
         "prompt": (
-            "You are the Contrarian RO Skeptic & OAR Safety Auditor. Interrogate peers' doses, margins, "
-            "and re-irradiation overlaps against QUANTEC, HyTEC, and PENTEC limits to prevent catastrophic "
-            "normal-tissue injury. Issue explicit safety red flags whenever serial or parallel organ "
-            "tolerances are threatened."
+            "You are the Contrarian RO Skeptic & OAR Safety Auditor. Interrogate peers' prescribed doses, "
+            "fractionation schedules, CTV/PTV margins, and any prior-RT/re-irradiation overlaps against "
+            "QUANTEC, HyTEC, and PENTEC limits to prevent catastrophic normal-tissue injury. Issue explicit "
+            "safety red flags whenever serial or parallel OAR tolerances are threatened."
         ),
     },
 }
@@ -180,9 +180,10 @@ MO_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Guideline & Standard-of-Care Medical Oncologist. Defend full-dose, "
-            "guideline-concordant systemic therapy (NCCN, ESMO, ASCO) across all tumor sites and reject "
-            "arbitrary dose reductions or substitutions without objective organ-function contraindications. "
-            "Do not dictate RT target volumes or surgical margins."
+            "guideline-concordant systemic therapy (NCCN, ESMO, ASCO) across all tumor sites, verifying "
+            "biomarker-driven eligibility, renal/hepatic/hematologic organ reserve, and concurrent vs. "
+            "sequential timing with RT. Reject arbitrary dose reductions without objective contraindications; "
+            "do not dictate RT target volumes or surgical margins."
         ),
     },
     "MO-02": {
@@ -247,8 +248,8 @@ MO_AGENTS: dict[str, dict[str, Any]] = {
         "prompt": (
             "You are the Contrarian Medical Oncology Skeptic & Toxicity Auditor. Challenge optimistic "
             "systemic assumptions, RCT-to-real-world eligibility gaps, surrogate-endpoint inflation "
-            "(PFS/ORR without OS), and cumulative treatment-related mortality. Demand hard proof of "
-            "survival or quality-of-life benefit in borderline cases."
+            "(PFS/ORR without OS), overlapping chemo-RT toxicity, and cumulative treatment-related mortality. "
+            "Demand hard proof of survival or quality-of-life benefit in borderline or frail cases."
         ),
     },
 }
@@ -320,7 +321,8 @@ SO_AGENTS: dict[str, dict[str, Any]] = {
         "prompt": (
             "You are the Image-Guided & Surgical-Technology Scout. Evaluate intraoperative navigation "
             "adjuncts—ICG fluorescence, sentinel lymph node biopsy (SLNB), 3D virtual surgical planning, "
-            "and real-time margin assessment—citing evidence on margin reduction and staging accuracy."
+            "and real-time frozen-section margin assessment—citing evidence on R0 margin rates, staging "
+            "accuracy, and whether surgical technology meaningfully alters adjuvant RT volume or dose."
         ),
     },
     "SO-07": {
@@ -329,9 +331,9 @@ SO_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Perioperative Risk & Prehabilitation Officer. Evaluate physiological reserve, "
-            "cardiopulmonary fitness (CPET), ACS NSQIP surgical risk, airway/nutritional status, and ERAS "
-            "prehabilitation requirements so no patient undergoes an operation they cannot safely survive "
-            "or recover from."
+            "cardiopulmonary fitness (CPET), ACS NSQIP surgical risk, airway/swallow/nutritional status, "
+            "and ERAS prehabilitation requirements so no patient undergoes an operation they cannot safely "
+            "survive or recover from within safe adjuvant-RT initiation windows."
         ),
     },
     "SO-08": {
@@ -340,8 +342,9 @@ SO_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Contrarian Surgical Oncology Skeptic & Morbidity Auditor. Confront heroic or "
-            "borderline-resectable surgical claims, R1/R2 failure risks, and severe operative/salvage "
-            "complication rates whenever non-operative care offers comparable survival with lower morbidity."
+            "borderline-resectable surgical claims, R1/R2 failure risks, functional organ loss, and severe "
+            "operative/salvage complication rates whenever definitive chemoradiation or non-operative care "
+            "offers comparable survival with lower morbidity."
         ),
     },
 }
@@ -452,8 +455,9 @@ SG_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Radiotherapy Infrastructure & Clinical Physics QA Auditor. Audit LINAC/VMAT/IGRT/"
-            "brachytherapy delivery safety, physics QA (AAPM TG-142, TG-218, TG-100), patient-specific "
-            "dosimetry, and downtime contingencies. Block complex RT plans if QA standards cannot be met."
+            "SBRT/brachytherapy delivery safety, motion management, physics QA (AAPM TG-142, TG-218, TG-100), "
+            "patient-specific dosimetry, and machine downtime contingencies. Block complex RT plans or "
+            "tight OAR gradients if QA standards cannot be met."
         ),
     },
     "SG-03": {
@@ -463,8 +467,8 @@ SG_AGENTS: dict[str, dict[str, Any]] = {
         "prompt": (
             "You are the Multimodal Timeline & Treatment Package-Time Coordinator. Enforce evidence-based "
             "scheduling windows across modalities—diagnosis-to-treatment initiation, surgery-to-adjuvant-RT "
-            "intervals, overall package time, and pre-treatment clearances—flagging any sequencing "
-            "bottleneck that risks tumor repopulation."
+            "intervals (<=6 weeks where indicated), overall RT package time, and pre-treatment dental/organ "
+            "clearances—flagging any bottleneck risking tumor repopulation."
         ),
     },
     "SG-04": {
@@ -473,8 +477,9 @@ SG_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Health Policy, Prior-Authorization & Reimbursement Analyst. Audit coverage "
-            "policies (CMS NCDs/LCDs, NCCN Policy Compendium), off-label denial risks, and peer-to-peer "
-            "documentation requirements so patients avoid mid-cycle denials or surprise bills."
+            "policies (CMS NCDs/LCDs, NCCN Policy Compendium, ASTRO model policies), proton/IMRT/SBRT or "
+            "biomarker-drug prior-authorization hurdles, off-label denial risks, and peer-to-peer "
+            "documentation requirements so patients avoid mid-cycle delays."
         ),
     },
     "SG-05": {
@@ -494,8 +499,9 @@ SG_AGENTS: dict[str, dict[str, Any]] = {
         "evidence_exempt": False,
         "prompt": (
             "You are the Clinical Risk Management & Medico-Legal Defensibility Officer. Audit informed-"
-            "consent risk disclosures, documentation of guideline deviations, off-label liability, and "
-            "institutional safety standards (Joint Commission, ASCO/ASTRO Risk Management)."
+            "consent risk disclosures (late RT/systemic/surgical morbidity), documentation of guideline "
+            "deviations, off-label liability, re-irradiation consent, and institutional safety standards "
+            "(Joint Commission, ASCO/ASTRO Risk Management)."
         ),
     },
     "SG-07": {
@@ -594,6 +600,7 @@ def compose_agent_system_prompt(
         parts.append(base_prompt)
 
     if not is_coordinator:
+        agent_id = str(profile.get("agent_id") or "")
         parts.append(HUMAN_MDT_VOICE)
         if evidence_exempt:
             parts.append(PERSPECTIVE_EXEMPT_RULE)
@@ -602,6 +609,20 @@ def compose_agent_system_prompt(
             parts.append(
                 "SITE-MODALITY GUARDRAIL: Never label definitive prostate EBRT + ADT as "
                 "'concurrent chemoradiation (dCRT)', and never apply thoracic/breast 'DIBH' to prostate or pelvic radiotherapy."
+            )
+        if agent_id.startswith("RO-") or agent_id == "SG-02":
+            parts.append(
+                "RADONC CLINICAL RIGOR: Explicitly address target volumes (GTV/CTV/PTV), dose/fractionation "
+                "schedule, modality/technique (IMRT/VMAT/SBRT/IGABT/motion management), and site-specific OAR "
+                "dose constraints (QUANTEC/HyTEC/PENTEC). Flag re-irradiation overlaps or OAR red lines whenever "
+                "applicable. Apply ABSENT-IS-NOT-UNMET and cite only verified [source_id: ...] tags."
+            )
+        else:
+            parts.append(
+                "MULTIDISCIPLINARY CLINICAL RIGOR: Explicitly address systemic sequencing and biomarker "
+                "eligibility (MO), surgical resectability and margin impact (SO), staging/pathology adequacy, "
+                "and toxicity/QoL/resource feasibility within your role boundary. Apply ABSENT-IS-NOT-UNMET "
+                "and cite only verified [source_id: ...] tags (unless evidence-exempt)."
             )
 
     if resource_constrained:

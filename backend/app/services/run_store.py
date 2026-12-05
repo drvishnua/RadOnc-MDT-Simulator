@@ -442,6 +442,21 @@ def list_patients() -> list[dict[str, Any]]:
                 "SELECT patient_id, COUNT(*) AS simulation_count FROM simulation_runs WHERE patient_id IS NOT NULL GROUP BY patient_id"
             ).fetchall()
         }
+        latest_run_statuses = {
+            row["patient_id"]: row["status"]
+            for row in db.execute(
+                """
+                SELECT s.patient_id, s.status
+                FROM simulation_runs s
+                JOIN (
+                    SELECT patient_id, MAX(created_at) AS max_created
+                    FROM simulation_runs
+                    WHERE patient_id IS NOT NULL
+                    GROUP BY patient_id
+                ) latest ON latest.patient_id = s.patient_id AND latest.max_created = s.created_at
+                """
+            ).fetchall()
+        }
 
     patients: list[dict[str, Any]] = []
     for patient in patient_rows:
@@ -449,6 +464,12 @@ def list_patients() -> list[dict[str, Any]]:
         latest_row = latest_version_rows.get(patient_id)
         latest = _version_record(latest_row) if latest_row is not None else None
         reg_num = patient["registry_number"]
+        sim_count = run_counts.get(patient_id, 0)
+        latest_status = (
+            latest_run_statuses.get(patient_id) or "running"
+            if sim_count > 0
+            else "pre_mdt_saved"
+        )
         patients.append({
             "patient_id": patient_id,
             "patient_identifier": f"RAD-{int(reg_num):06d}" if reg_num is not None else None,
@@ -458,10 +479,13 @@ def list_patients() -> list[dict[str, Any]]:
             "created_at": patient["created_at"],
             "updated_at": patient["updated_at"],
             "version_count": version_counts.get(patient_id, 0),
-            "simulation_count": run_counts.get(patient_id, 0),
+            "simulation_count": sim_count,
+            "pre_mdt_saved": latest is not None,
+            "latest_run_status": latest_status,
             "latest_case_version_id": latest["case_version_id"] if latest else None,
             "latest_version_number": latest["version_number"] if latest else None,
             "scenario_title": latest["case"]["scenario_title"] if latest else "No saved case",
+            "case_snapshot": latest["case"] if latest else None,
         })
     return patients
 
