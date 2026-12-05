@@ -154,11 +154,18 @@ def test_trials_as_reference_entries_and_citation_audit() -> None:
 
 def test_format_trials_context_for_specialist() -> None:
     """Verify markdown context formatting for specialist prompt injection."""
+    import re
+    from urllib.parse import urlparse
+
     ctx = format_trials_context_for_specialist("Head & Neck")
     assert "### Landmark Clinical Trial Evidence (Head & Neck)" in ctx
     assert "[RTOG-9111]" in ctx
     assert "[EORTC-22931]" in ctx
-    assert "https://doi.org/" in ctx
+    urls = re.findall(r"https?://[^\s\)\]>]+", ctx)
+    assert any(
+        (parsed := urlparse(u)).scheme == "https" and parsed.hostname == "doi.org"
+        for u in urls
+    )
 
 
 def test_format_systemic_context_for_specialist() -> None:
