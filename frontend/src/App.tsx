@@ -172,10 +172,20 @@ export function App() {
     return base.map((a) => (saved[a.id] ? { ...a, ...saved[a.id] } : a));
   });
 
-  const [form, setForm] = useState<Record<string, string>>(() => ({
-    ...emptyForm,
-    ...loadJson<Record<string, string>>(CASE_DRAFT_KEY, {}),
-  }));
+  const [form, setForm] = useState<Record<string, string>>(() => {
+    const {
+      sex_at_birth: _omitSexAtBirth,
+      sex: _omitSex,
+      patient_name: _omitPatientName,
+      patient_identifier: _omitPatientIdentifier,
+      age_years: _omitAgeYears,
+      ...safeDraft
+    } = loadJson<Record<string, string>>(CASE_DRAFT_KEY, {});
+    return {
+      ...emptyForm,
+      ...safeDraft,
+    };
+  });
 
   const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
   const [isScanningAudit, setIsScanningAudit] = useState(false);
@@ -241,7 +251,15 @@ export function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(CASE_DRAFT_KEY, JSON.stringify(form));
+      const {
+        sex_at_birth: _omitSexAtBirth,
+        sex: _omitSex,
+        patient_name: _omitPatientName,
+        patient_identifier: _omitPatientIdentifier,
+        age_years: _omitAgeYears,
+        ...nonSensitiveDraft
+      } = form;
+      window.localStorage.setItem(CASE_DRAFT_KEY, JSON.stringify(nonSensitiveDraft));
     } catch {
       // ignore
     }
