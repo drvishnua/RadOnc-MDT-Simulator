@@ -135,7 +135,7 @@ def detect_safety_flags(case: SyntheticCase, normalized_text: str) -> list[dict[
 
     # 5b. RADIONCOLOGY_ANEMIA_OPTIMIZATION (Hb < 10.5 g/dL)
     for m_hb in re.finditer(
-        r"\b(?:hb|hemoglobin)\s*(?:is|of|:|=)?\s*(\d{1,2}(?:\.\d+)?)\s*(?:g/dl|g%)?\b",
+        r"\b(?:hb|hemoglobin)(?:\s{1,8}(?:is|of)|[:=])?\s{0,8}(\d{1,2}(?:\.\d{1,2})?)(?:\s{0,4}(?:g/dl|g%))?\b",
         combined,
         re.IGNORECASE,
     ):
