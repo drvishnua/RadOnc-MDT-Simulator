@@ -110,6 +110,7 @@ STEP_ALLOWED_PATHS = {
     "RELEASE": (
         "docs/development_plan.json",
         "docs/MASTER_DEVELOPMENT_CHECKLIST.md",
+        "docs/organ_constraints_catalogue_v1.json",
         "AGENTS.md",
         ".gitleaksignore",
         "scripts/*",
