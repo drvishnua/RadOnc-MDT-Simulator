@@ -21,7 +21,7 @@ import Page5Decision from "./pages/Page5Decision.js";
 import Page6PastCases from "./pages/Page6PastCases.js";
 import PageEvidenceGrid from "./pages/PageEvidenceGrid.js";
 import Page7Agents from "./pages/Page7Agents.js";
-import Page8Settings from "./pages/Page8Settings.js";
+import Page8Settings, { type SettingsCategoryId } from "./pages/Page8Settings.js";
 import type {
   Agent,
   BatchAgentResult,
@@ -163,6 +163,7 @@ export function App() {
   const { resolvedTheme, setThemeMode, toggleTheme } = useVmdtTheme();
 
   const [currentPage, setCurrentPage] = useState<VmdtPageId>("hall");
+  const [settingsInitialCategory, setSettingsInitialCategory] = useState<SettingsCategoryId>("defaults");
   const [profileOpen, setProfileOpen] = useState(false);
 
   const [settings, setSettings] = useState<VmdtSettings>(() => {
@@ -2268,7 +2269,13 @@ export function App() {
             )}
 
             {currentPage === "evidence" && (
-              <PageEvidenceGrid onBackToHall={() => setCurrentPage("hall")} />
+              <PageEvidenceGrid
+                onBackToHall={() => setCurrentPage("hall")}
+                onConfigureApis={() => {
+                  setSettingsInitialCategory("evidence");
+                  setCurrentPage("settings");
+                }}
+              />
             )}
 
             {currentPage === "agents" && (
@@ -2286,6 +2293,7 @@ export function App() {
               <Page8Settings
                 settings={settings}
                 availableModels={availableModels}
+                initialCategory={settingsInitialCategory}
                 onUpdateSettings={(patch) => {
                   setSettings((prev) => ({ ...prev, ...patch }));
                   if (typeof patch.institutionName === "string") {

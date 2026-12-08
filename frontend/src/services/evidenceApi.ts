@@ -1,7 +1,7 @@
 // evidenceApi.ts
 
 import { API_BASE } from '../caseFormHelpers.js';
-import type { EvidenceSearchParams, EvidenceSearchResponse, EvidenceStatsResponse, EvidenceItemOut, EvidenceSyncRequest, EvidenceSyncResponse, CitationVerifyRequest, CitationVerifyResponse } from '../types.js';
+import type { EvidenceSearchParams, EvidenceSearchResponse, EvidenceStatsResponse, EvidenceItemOut, EvidenceSyncRequest, EvidenceSyncResponse, CitationVerifyRequest, CitationVerifyResponse, EvidenceApiProviderConfig, EvidenceApiTestResult } from '../types.js';
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -63,4 +63,29 @@ export async function resolveEvidenceBatch(
       body: JSON.stringify({ source_ids: sourceIds }),
     },
   );
+}
+
+export async function fetchEvidenceApis(): Promise<{ providers: EvidenceApiProviderConfig[] }> {
+  return requestJson<{ providers: EvidenceApiProviderConfig[] }>(`${API_BASE}/api/evidence/apis`);
+}
+
+export async function updateEvidenceApis(payload: {
+  providers: Array<Record<string, unknown>>;
+  delete_ids?: string[];
+}): Promise<{ providers: EvidenceApiProviderConfig[] }> {
+  return requestJson<{ providers: EvidenceApiProviderConfig[] }>(`${API_BASE}/api/evidence/apis`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function testEvidenceApis(payload: {
+  provider_id?: string;
+}): Promise<{ results: EvidenceApiTestResult[] }> {
+  return requestJson<{ results: EvidenceApiTestResult[] }>(`${API_BASE}/api/evidence/apis/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   Mic,
   RotateCcw,
   Sliders,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import ConfirmDialog from "../components/vmdt/ConfirmDialog.js";
 import LlmRoutingPanel from "../components/LlmRoutingPanel.js";
+import EvidenceApiSettingsPanel from "../components/EvidenceApiSettingsPanel.js";
 import {
   RESOURCE_CATALOG,
   type ThemeMode,
@@ -24,6 +26,7 @@ import {
 interface Page8SettingsProps {
   settings: VmdtSettings;
   availableModels: string[];
+  initialCategory?: CategoryId;
   onUpdateSettings: (patch: Partial<VmdtSettings>) => void;
   onExportAllCases: () => void;
   onClearAllCases: () => void;
@@ -31,18 +34,20 @@ interface Page8SettingsProps {
   onBackToHall: () => void;
 }
 
-type CategoryId = "defaults" | "institute" | "models" | "voice" | "danger";
+export type SettingsCategoryId = "defaults" | "institute" | "models" | "evidence" | "voice" | "danger";
+type CategoryId = SettingsCategoryId;
 
 export const Page8Settings: React.FC<Page8SettingsProps> = ({
   settings,
   availableModels,
+  initialCategory,
   onUpdateSettings,
   onExportAllCases,
   onClearAllCases,
   onResetAllSettings,
   onBackToHall,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<CategoryId>("defaults");
+  const [activeCategory, setActiveCategory] = useState<CategoryId>(initialCategory ?? "defaults");
   const [showKey, setShowKey] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -52,9 +57,19 @@ export const Page8Settings: React.FC<Page8SettingsProps> = ({
     defaults: useRef<HTMLDivElement>(null),
     institute: useRef<HTMLDivElement>(null),
     models: useRef<HTMLDivElement>(null),
+    evidence: useRef<HTMLDivElement>(null),
     voice: useRef<HTMLDivElement>(null),
     danger: useRef<HTMLDivElement>(null),
   };
+
+  useEffect(() => {
+    if (initialCategory) {
+      setActiveCategory(initialCategory);
+      window.setTimeout(() => {
+        sectionRefs[initialCategory]?.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    }
+  }, [initialCategory]);
 
   const updateWithFeedback = (patch: Partial<VmdtSettings>) => {
     onUpdateSettings(patch);
@@ -82,6 +97,7 @@ export const Page8Settings: React.FC<Page8SettingsProps> = ({
     { id: "defaults", label: "Simulation Defaults", icon: <Sliders className="h-4 w-4" /> },
     { id: "institute", label: "Institute & Resources", icon: <Building2 className="h-4 w-4" /> },
     { id: "models", label: "AI Models & API Keys", icon: <Cpu className="h-4 w-4" /> },
+    { id: "evidence", label: "Evidence APIs & Sync", icon: <Globe className="h-4 w-4" /> },
     { id: "voice", label: "Voice & Exports", icon: <Mic className="h-4 w-4" /> },
     { id: "danger", label: "Data & Danger Zone", icon: <Database className="h-4 w-4" /> },
   ];
@@ -463,6 +479,14 @@ export const Page8Settings: React.FC<Page8SettingsProps> = ({
             </div>
 
             <LlmRoutingPanel availableOllamaModels={availableModels} />
+          </div>
+
+          {/* 3b. Evidence APIs & Sync */}
+          <div
+            ref={sectionRefs.evidence}
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-md dark:border-sky-400/20 dark:bg-slate-900/78 dark:backdrop-blur-md"
+          >
+            <EvidenceApiSettingsPanel />
           </div>
 
           {/* 4. Voice & Exports */}

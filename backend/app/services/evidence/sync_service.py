@@ -6,12 +6,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.services.evidence.providers import (
-    fetch_clinicaltrials_v2,
-    fetch_crossref_works,
-    fetch_europe_pmc,
-    fetch_pubmed_trials,
-)
+from app.services.evidence.api_settings_store import list_evidence_api_settings
+from app.services.evidence.providers import ADAPTER_FETCHERS
 from app.services.evidence.store import (
     get_last_completed_sync_at,
     initialize_evidence_tables,
@@ -20,11 +16,9 @@ from app.services.evidence.store import (
     upsert_evidence_item,
 )
 
-PROVIDERS = {
-    "pubmed": fetch_pubmed_trials,
-    "clinical_trial": fetch_clinicaltrials_v2,
-    "europe_pmc": fetch_europe_pmc,
-    "crossref": fetch_crossref_works,
+_PROVIDER_ALIAS = {
+    "clinical_trial": "clinicaltrials",
+    "europe_pmc": "europepmc",
 }
 
 _CORE_SITES = ("head_and_neck", "breast", "lung", "prostate")
@@ -40,22 +34,50 @@ def sync_evidence(
     providers: list[str] | None = None,
     max_per_provider: int = 10,
 ) -> dict[str, Any]:
-    """Run selected live research providers, deduplicate/upsert into SQLite, and log sync runs."""
+    """Run enabled live research providers from SQLite settings, upsert items, and log sync runs."""
     initialize_evidence_tables()
-    selected = providers or list(PROVIDERS.keys())
+    configured = list_evidence_api_settings(include_secrets=True)
+    enabled_configs = [c for c in configured if c.get("enabled")]
+
+    if providers:
+        wanted = {_PROVIDER_ALIAS.get(p, p) for p in providers}
+        selected_configs = [
+            c
+            for c in enabled_configs
+            if c["provider_id"] in wanted or c["adapter_type"] in wanted
+        ]
+    else:
+        selected_configs = enabled_configs
+
     items_fetched = 0
     items_upserted = 0
     provider_results: list[dict[str, Any]] = []
     any_error = False
 
-    for name in selected:
-        fn = PROVIDERS.get(name)
+    for cfg in selected_configs:
+        pid = str(cfg["provider_id"])
+        adapter_type = str(cfg["adapter_type"])
+        fn = ADAPTER_FETCHERS.get(adapter_type)
         if fn is None:
-            provider_results.append({"provider": name, "status": "error", "error": "Unknown provider", "fetched": 0, "upserted": 0})
+            provider_results.append({
+                "provider": pid,
+                "status": "error",
+                "error": f"Unknown adapter_type: {adapter_type}",
+                "fetched": 0,
+                "upserted": 0,
+            })
             any_error = True
             continue
         started = _now()
-        res = fn(disease_site=disease_site, query=query, max_results=max_per_provider)
+        res = fn(
+            disease_site=disease_site,
+            query=query,
+            max_results=max_per_provider,
+            base_url=cfg["base_url"],
+            api_key=cfg.get("api_key") or None,
+            contact_email=cfg.get("contact_email") or None,
+            provider_id=pid,
+        )
         completed = _now()
         items = res.get("items") or []
         fetched = len(items)
@@ -70,7 +92,7 @@ def sync_evidence(
         if status != "ok":
             any_error = True
         log_sync_run(
-            provider=name,
+            provider=pid,
             disease_site=disease_site,
             query_text=query,
             items_fetched=fetched,
@@ -81,7 +103,7 @@ def sync_evidence(
             completed_at=completed,
         )
         provider_results.append({
-            "provider": name,
+            "provider": pid,
             "status": status,
             "error": err,
             "fetched": fetched,
@@ -120,13 +142,15 @@ def maybe_start_background_freshness_sync() -> bool:
         except ValueError:
             pass
 
-    def _run_refresh() -> None:
+    def _worker() -> None:
         try:
+            initialize_evidence_tables()
             seed_curated_landmark_trials()
             for site in _CORE_SITES:
-                sync_evidence(disease_site=site, max_per_provider=5)
+                sync_evidence(disease_site=site, max_per_provider=8)
         except Exception:
             pass
 
-    threading.Thread(target=_run_refresh, daemon=True, name="evidence-grid-freshness-sync").start()
+    t = threading.Thread(target=_worker, name="evidence-freshness-sync", daemon=True)
+    t.start()
     return True
