@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -219,3 +220,43 @@ def normalize_clinical_text(text: str, site_hint: str | None = None) -> Normaliz
         normalized_text=out,
         expansions_applied=expansions,
     )
+
+
+_TNM_SHORTHAND_RE = re.compile(
+    r"^(yc|yp|c|p|r|a)?(?:([tnm]))?([0-4][a-c]?|is|x)$",
+    re.IGNORECASE,
+)
+_EXPLICIT_NONE_RE = re.compile(
+    r"^(?:nil|none|no|n/?a|nkda|no\s{1,3}known\s{1,3}(?:comorbidit(?:y|ies)|allergies)|not\s{1,3}applicable|none\s{1,3}reported|nil\s{1,3}known)[.!]?$",
+    re.IGNORECASE,
+)
+
+
+def normalize_tnm_component(value: str | None, component: str) -> str:
+    """Normalize shorthand or prefixed T, N, or M category (e.g., '1' -> 'T1', '2c' -> 'N2c', '0' -> 'M0')."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    comp = component.strip().upper()
+    if comp not in ("T", "N", "M"):
+        return raw
+    m = _TNM_SHORTHAND_RE.match(raw)
+    if not m:
+        return raw
+    prefix = (m.group(1) or "").lower()
+    explicit_comp = (m.group(2) or "").upper()
+    if explicit_comp and explicit_comp != comp:
+        return raw
+    suffix = m.group(3).lower()
+    return f"{prefix}{comp}{suffix}"
+
+
+def is_explicitly_answered_none(val: Any) -> bool:
+    """Return True when a field or reply explicitly states None/Nil/No/NA/NKDA."""
+    if isinstance(val, str):
+        return bool(_EXPLICIT_NONE_RE.match(val.strip()))
+    if isinstance(val, (list, tuple, set)):
+        items = [x for x in val if str(x or "").strip()]
+        return bool(items) and all(is_explicitly_answered_none(str(x)) for x in items)
+    return False
+

@@ -278,7 +278,13 @@ export type IntakeParseResponse = {
   extraction_method: string;
 };
 
-export type IntakeQuestion = { domain: string; question: string; field_id?: string; priority?: string };
+export type IntakeQuestion = {
+  question_key?: string;
+  domain: string;
+  question: string;
+  field_id?: string;
+  priority?: string;
+};
 export type IntakeGap = { domain: string; field_id: string; status: string };
 export type IntakeScreening = {
   questions: IntakeQuestion[];
@@ -299,6 +305,7 @@ export type IntakeSessionState = {
   state: string;
   registry_version: string;
   case: SyntheticCasePayload;
+  extracted_patient_name?: string | null;
   case_snapshot_sha256: string;
   declined_domains: string[];
   screening: IntakeScreening;
@@ -335,6 +342,7 @@ export type IntakeReplyEvent = {
 export type IntakeReplyResponse = {
   session: IntakeSessionState;
   applied_events: IntakeReplyEvent[];
+  extracted_updates?: Record<string, unknown>;
   next_question: IntakeQuestion | null;
   phi_alerts: PhiAlert[];
   safety_flags: SafetyFlag[];

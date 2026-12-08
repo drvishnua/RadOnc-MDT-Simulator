@@ -64,6 +64,8 @@ def screen_case_intake(
     case: SyntheticCase,
     *,
     declined_domains: list[str] | None = None,
+    use_llm_questions: bool = True,
+    answered_question_keys: set[str] | None = None,
 ) -> dict[str, Any]:
     """Return missing-field, PHI, safety-flag, and contradiction prompts while preserving the input snapshot."""
     from app.services.intake.engine import screen_case_intake_v3
@@ -72,4 +74,6 @@ def screen_case_intake(
         case,
         declined_domains=declined_domains,
         screening_domains_spec=_SCREENING_DOMAINS,
+        use_llm_questions=use_llm_questions,
+        answered_question_keys=answered_question_keys,
     )

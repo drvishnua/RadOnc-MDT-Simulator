@@ -16,6 +16,8 @@ interface Page3AuditProps {
   findings: AuditFinding[];
   preMdtStaging?: PreMDTStagingAssessment | null;
   isScanning: boolean;
+  isConvening?: boolean;
+  conveneError?: string | null;
   onBackToIntake: () => void;
   onReAudit: () => void;
   onResolveFinding: (id: string, fieldKey: string, value: string, markNA?: boolean) => void;
@@ -28,6 +30,8 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
   findings,
   preMdtStaging,
   isScanning,
+  isConvening = false,
+  conveneError = null,
   onBackToIntake,
   onReAudit,
   onResolveFinding,
@@ -127,12 +131,15 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
             {!isScanning && preMdtStaging && (
               <div className="space-y-2.5 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3.5 dark:border-sky-400/25 dark:bg-sky-950/25">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-bold text-white">
                       STG-00
                     </span>
                     <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {preMdtStaging.applicable_system}
+                    </span>
+                    <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-xs font-bold text-sky-800 dark:text-sky-200">
+                      {preMdtStaging.anatomic_stage?.label || preMdtStaging.provisional_stage_label}
                     </span>
                   </div>
                   <span className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
@@ -342,7 +349,7 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
             ) : (
               findings.map((finding, idx) => {
                 const isResolved = Boolean(finding.resolvedValue || finding.markedNA);
-                const isExpanded = expandedId === finding.id && !isResolved;
+                const isExpanded = expandedId === finding.id;
                 const draftVal = draftInputs[finding.id] ?? finding.resolvedValue ?? "";
 
                 return (
@@ -394,7 +401,22 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
                           </p>
                         )}
                       </div>
-                      {!isResolved && (
+                      {isResolved ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDraftInputs((prev) => ({
+                              ...prev,
+                              [finding.id]: finding.resolvedValue || "",
+                            }));
+                            setExpandedId(finding.id);
+                          }}
+                          className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          Edit
+                        </button>
+                      ) : (
                         <span className="text-slate-400">
                           {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                         </span>
@@ -420,6 +442,13 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
                               onChange={(e) =>
                                 setDraftInputs((prev) => ({ ...prev, [finding.id]: e.target.value }))
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  onResolveFinding(finding.id, finding.fieldKey, draftVal.trim() || "Provided", false);
+                                  setExpandedId(null);
+                                }
+                              }}
                               placeholder={finding.placeholder}
                               className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-sky-400"
                             />
@@ -466,18 +495,32 @@ export const Page3Audit: React.FC<Page3AuditProps> = ({
               <button
                 type="button"
                 onClick={onReAudit}
+                title="Optional: scan for deeper site-specific clinical nuances to sharpen the MDT discussion"
+                aria-label="Optional: scan for deeper site-specific clinical nuances to sharpen the MDT discussion"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`} />
-                Re-Audit
+                Strengthen Case
               </button>
             </div>
+            {conveneError && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+                {conveneError}
+              </div>
+            )}
             <button
               type="button"
+              disabled={isConvening}
               onClick={onConveneBoard}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all hover:from-emerald-400 hover:to-emerald-500"
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all hover:from-emerald-400 hover:to-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <span>{criticalRemaining ? "Proceed Anyway" : "Convene Tumor Board"}</span>
+              <span>
+                {isConvening
+                  ? "Saving & Convening..."
+                  : criticalRemaining
+                    ? "Proceed Anyway"
+                    : "Convene Tumor Board"}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>

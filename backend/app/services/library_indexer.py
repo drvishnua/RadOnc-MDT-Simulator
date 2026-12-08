@@ -237,8 +237,9 @@ class MedicalLibraryIndexer:
                 self._mem_conn = sqlite3.connect(":memory:")
                 self._mem_conn.row_factory = sqlite3.Row
             return self._mem_conn
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000;")
         return conn
 
     def _init_db(self) -> None:
@@ -1936,7 +1937,8 @@ class LibraryIndexer:
 
         # Populate SQLite database
         try:
-            conn = sqlite3.connect(str(self.cache_db))
+            conn = sqlite3.connect(str(self.cache_db), timeout=30.0)
+            conn.execute("PRAGMA busy_timeout = 30000;")
             with conn:
                 conn.execute(
                     """

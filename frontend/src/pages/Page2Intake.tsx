@@ -15,7 +15,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { parseIntakeTextApi } from "../caseFormHelpers.js";
+import { API_BASE, buildSmartScenarioTitle, normalizeTnmComponent, parseIntakeTextApi } from "../caseFormHelpers.js";
 import { ConversationalIntakePanel } from "../components/ConversationalIntakePanel.js";
 import { IntakeHostIllustration } from "../components/vmdt/DoctorAvatar.js";
 import { PRESET_CASES } from "../presetCases.js";
@@ -64,6 +64,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
   const [focusedSection, setFocusedSection] = useState<string>("welcome");
   const [activeInputKey, setActiveInputKey] = useState<string>("case_summary");
   const [isListening, setIsListening] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [autoFillOpen, setAutoFillOpen] = useState(false);
   const [rawNote, setRawNote] = useState("");
   const [useLlmHybrid, setUseLlmHybrid] = useState(false);
@@ -71,7 +72,252 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
   const [phiAlerts, setPhiAlerts] = useState<PhiAlert[]>([]);
   const [phiConfirmed, setPhiConfirmed] = useState(false);
   const [safetyFlags, setSafetyFlags] = useState<SafetyFlag[]>([]);
+  const [perfScale, setPerfScale] = useState<"ECOG" | "KPS">(() =>
+    /^kps\b/i.test((form.performance_status || "").trim()) ? "KPS" : "ECOG",
+  );
+  const [otherComorbOpen, setOtherComorbOpen] = useState(false);
+  const [otherComorbText, setOtherComorbText] = useState("");
+  const [otherGoalOpen, setOtherGoalOpen] = useState(false);
+  const [otherGoalText, setOtherGoalText] = useState("");
+  const [otherHabitOpen, setOtherHabitOpen] = useState(false);
+  const [otherHabitText, setOtherHabitText] = useState("");
+  const [habitDetails, setHabitDetails] = useState("");
+  const [histologyOtherMode, setHistologyOtherMode] = useState(false);
+  const [imagingRows, setImagingRows] = useState<
+    Array<{ id: string; modality: string; region: string; findings: string }>
+  >([]);
+  const [stgAutoComputed, setStgAutoComputed] = useState(false);
+  const [stageManualOverride, setStageManualOverride] = useState(false);
+  const [titleManualOverride, setTitleManualOverride] = useState(false);
+  const lastAutoTitleRef = useRef<string>("");
   const recognitionRef = useRef<SpeechRec | null>(null);
+
+  const CURATED_HISTOLOGIES = [
+    "Squamous cell carcinoma",
+    "Adenocarcinoma",
+    "Invasive ductal carcinoma (IDC)",
+    "Invasive lobular carcinoma (ILC)",
+    "Small cell carcinoma",
+    "Urothelial carcinoma",
+    "Glioblastoma (IDH-wildtype)",
+    "Astrocytoma / Oligodendroglioma",
+    "Meningioma",
+    "Melanoma",
+    "Sarcoma",
+    "Lymphoma (DLBCL / Hodgkin)",
+    "Neuroendocrine tumor",
+  ] as const;
+
+  const IMAGING_MODALITIES = [
+    "CT",
+    "CECT",
+    "MRI",
+    "PET-CT",
+    "X-Ray",
+    "USG",
+    "Bone Scan",
+    "Mammogram",
+    "Endoscopy",
+    "Other",
+  ] as const;
+
+  const IMAGING_REGIONS = [
+    "Head & Neck",
+    "Brain",
+    "Chest / Thorax",
+    "Abdomen",
+    "Pelvis",
+    "Whole Body",
+    "Breast",
+    "Spine",
+    "Other",
+  ] as const;
+
+  const CURATED_GOALS = [
+    "Curative Intent",
+    "Organ / Function Preservation",
+    "Speech & Swallowing Preservation",
+    "Watch-and-Wait / Non-Operative",
+    "Cardiac / Toxicity Sparing",
+    "Shorter Course / Hypofractionation",
+    "Fertility Preservation",
+    "Financial / Travel Constraints",
+    "Symptom Palliation",
+  ] as const;
+
+  const CURATED_HABITS = [
+    "Tobacco Smoking (Cigarettes / Beedi)",
+    "Smokeless Tobacco / Gutkha / Betel Quid",
+    "Alcohol Use",
+    "Prior Radiation Exposure",
+    "Family History of Cancer",
+  ] as const;
+
+  const CURATED_COMORBIDITIES = [
+    "T2DM",
+    "Hypertension",
+    "CAD / IHD",
+    "CIED / Pacemaker / ICD",
+    "COPD / Asthma",
+    "CKD / Renal Impairment",
+    "CLD / Cirrhosis",
+    "Hypothyroidism",
+    "Prior Radiation Therapy",
+    "Immunocompromised / HIV",
+    "Anticoagulation",
+  ] as const;
+
+  const ECOG_OPTIONS = [
+    { value: "ECOG 0", label: "ECOG 0 (Fully active)" },
+    { value: "ECOG 1", label: "ECOG 1 (Restricted strenuous activity)" },
+    { value: "ECOG 2", label: "ECOG 2 (Ambulatory, capable of self-care)" },
+    { value: "ECOG 3", label: "ECOG 3 (Limited self-care, >50% bed/chair)" },
+    { value: "ECOG 4", label: "ECOG 4 (Completely disabled)" },
+  ];
+  const KPS_OPTIONS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10].map((v) => ({
+    value: `KPS ${v}`,
+    label: `KPS ${v}`,
+  }));
+
+  useEffect(() => {
+    if (/^kps\b/i.test((form.performance_status || "").trim())) {
+      setPerfScale("KPS");
+    } else if (/^ecog\b/i.test((form.performance_status || "").trim())) {
+      setPerfScale("ECOG");
+    }
+  }, [form.performance_status]);
+
+  useEffect(() => {
+    setStageManualOverride(false);
+  }, [form.primary_site, form.clinical_t_stage, form.clinical_n_stage, form.clinical_m_stage]);
+
+  useEffect(() => {
+    const smart = buildSmartScenarioTitle(form);
+    if (!smart || titleManualOverride) return;
+    const current = (form.scenario_title || "").trim();
+    const isAutoOrGeneric =
+      !current ||
+      current === "Multidisciplinary oncology case" ||
+      current === lastAutoTitleRef.current ||
+      current.endsWith("oncology consultation");
+    if (isAutoOrGeneric && current !== smart) {
+      lastAutoTitleRef.current = smart;
+      onChangeField("scenario_title", smart);
+    }
+  }, [
+    form.age_years,
+    form.sex_at_birth,
+    form.primary_site,
+    form.histology,
+    form.clinical_t_stage,
+    form.clinical_n_stage,
+    form.clinical_m_stage,
+    form.stage_group,
+    form.scenario_title,
+    titleManualOverride,
+  ]);
+
+  useEffect(() => {
+    const site = (form.primary_site || "").trim();
+    const tVal = normalizeTnmComponent(form.clinical_t_stage || "", "T");
+    const nVal = normalizeTnmComponent(form.clinical_n_stage || "", "N");
+    const mVal = normalizeTnmComponent(form.clinical_m_stage || "", "M");
+    if (!site || !tVal || !nVal || !mVal || stageManualOverride) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/cases/screen-intake`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            case: {
+              scenario_title: (form.scenario_title || "").trim() || `${site} ${tVal} ${nVal} ${mVal}`,
+              case_summary:
+                (form.case_summary || "").trim().length >= 10
+                  ? form.case_summary
+                  : `${site} ${form.histology || "carcinoma"} staged ${tVal} ${nVal} ${mVal}.`,
+              primary_site: site,
+              histology: (form.histology || "").trim() || null,
+              clinical_t_stage: tVal,
+              clinical_n_stage: nVal,
+              clinical_m_stage: mVal,
+            },
+            declined_domains: [],
+            use_llm_questions: false,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          staging_audit?: {
+            status?: string;
+            anatomic_stage?: { stage_group?: string | null };
+          };
+        };
+        const sg = data?.staging_audit?.anatomic_stage?.stage_group;
+        if (sg && !sg.toLowerCase().includes("pending") && data?.staging_audit?.status === "mapped") {
+          onChangeField("stage_group", sg);
+          setStgAutoComputed(true);
+        }
+      } catch {
+        // ignore abort or offline errors
+      }
+    }, 350);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [
+    form.primary_site,
+    form.histology,
+    form.clinical_t_stage,
+    form.clinical_n_stage,
+    form.clinical_m_stage,
+    form.scenario_title,
+    form.case_summary,
+    stageManualOverride,
+  ]);
+
+  const parsedComorbTokens = useMemo(
+    () =>
+      (form.relevant_comorbidities || "")
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [form.relevant_comorbidities],
+  );
+  const isNoneComorbSelected =
+    parsedComorbTokens.length > 0 &&
+    parsedComorbTokens.every((t) => /^(?:none|nil|no|n\/a|na|no known comorbidities)$/i.test(t));
+
+  const toggleComorbChip = (chip: string) => {
+    if (chip === "Nil / None") {
+      setOtherComorbOpen(false);
+      setOtherComorbText("");
+      onChangeField("relevant_comorbidities", isNoneComorbSelected ? "" : "None");
+      return;
+    }
+    const existing = parsedComorbTokens.filter(
+      (t) => !/^(?:none|nil|no|n\/a|na|no known comorbidities)$/i.test(t),
+    );
+    const hasChip = existing.some((t) => t.toLowerCase() === chip.toLowerCase());
+    const next = hasChip
+      ? existing.filter((t) => t.toLowerCase() !== chip.toLowerCase())
+      : [...existing, chip];
+    onChangeField("relevant_comorbidities", next.join(", "));
+  };
+
+  const handleProceedNormalized = () => {
+    const tNorm = normalizeTnmComponent(form.clinical_t_stage || "", "T");
+    const nNorm = normalizeTnmComponent(form.clinical_n_stage || "", "N");
+    const mNorm = normalizeTnmComponent(form.clinical_m_stage || "", "M");
+    if (tNorm && tNorm !== form.clinical_t_stage) onChangeField("clinical_t_stage", tNorm);
+    if (nNorm && nNorm !== form.clinical_n_stage) onChangeField("clinical_n_stage", nNorm);
+    if (mNorm && mNorm !== form.clinical_m_stage) onChangeField("clinical_m_stage", mNorm);
+    onProceedToAudit();
+  };
 
   useEffect(() => {
     if (!(form.case_summary || "").trim()) {
@@ -86,6 +332,8 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
     setPhiConfirmed(false);
     setSafetyFlags([]);
     setRawNote("");
+    setTitleManualOverride(false);
+    lastAutoTitleRef.current = "";
     onLoadPreset(presetForm);
   };
 
@@ -94,6 +342,8 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
     setPhiConfirmed(false);
     setSafetyFlags([]);
     setRawNote("");
+    setTitleManualOverride(false);
+    lastAutoTitleRef.current = "";
     onResetForm();
   };
 
@@ -128,39 +378,64 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
       setIsListening(false);
       return;
     }
+    setVoiceNotice(null);
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setVoiceNotice(
+        "Browser Voice-to-Text requires HTTPS or localhost (and Chrome/Edge). Tip: use your device keyboard's mic icon in the AI Auto-Fill box.",
+      );
+      setAutoFillOpen(true);
+      return;
+    }
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRec;
       webkitSpeechRecognition?: new () => SpeechRec;
     };
     const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      setIsListening(true);
-      setTimeout(() => {
-        const snippet =
-          "61-year-old male with cT3 N1b M0 rectal adenocarcinoma; MRI pelvis shows mesorectal fat invasion and 3 mesorectal lymph nodes.";
-        const cur = (form[activeInputKey] || "").trim();
-        onChangeField(activeInputKey, cur ? `${cur} ${snippet}` : snippet);
-        setIsListening(false);
-      }, 1400);
+      setVoiceNotice(
+        "Browser Voice-to-Text is not supported in this browser. Tip: use your device keyboard's mic icon in the AI Auto-Fill box.",
+      );
+      setAutoFillOpen(true);
       return;
     }
 
-    const rec = new SpeechCtor();
-    rec.lang = voiceLanguage || "en-US";
-    rec.continuous = false;
-    rec.interimResults = false;
-    rec.onresult = (ev) => {
-      const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
-      if (spoken) {
-        const cur = (form[activeInputKey] || "").trim();
-        onChangeField(activeInputKey, cur ? `${cur} ${spoken}` : spoken);
-      }
-    };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
-    recognitionRef.current = rec;
-    setIsListening(true);
-    rec.start();
+    try {
+      const rec = new SpeechCtor();
+      rec.lang = voiceLanguage || "en-US";
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.onresult = (ev) => {
+        const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
+        if (spoken) {
+          const cur = (form[activeInputKey] || "").trim();
+          onChangeField(activeInputKey, cur ? `${cur} ${spoken}` : spoken);
+        }
+      };
+      rec.onerror = ((ev?: { error?: string }) => {
+        setIsListening(false);
+        const code = ev?.error || "unknown";
+        if (code === "no-speech") {
+          setVoiceNotice("No speech detected. Please try again or use your device keyboard mic.");
+        } else if (code === "audio-capture") {
+          setVoiceNotice("No microphone detected. Check device mic permissions or use keyboard dictation.");
+        } else {
+          setVoiceNotice(
+            `Browser Voice-to-Text unavailable (${code}). Tip: use your device keyboard's mic icon in the AI Auto-Fill box.`,
+          );
+          setAutoFillOpen(true);
+        }
+      }) as () => void;
+      rec.onend = () => setIsListening(false);
+      recognitionRef.current = rec;
+      setIsListening(true);
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setVoiceNotice(
+        "Could not start browser Voice-to-Text. Tip: use your device keyboard's mic icon in the AI Auto-Fill box.",
+      );
+      setAutoFillOpen(true);
+    }
   };
 
   const applyAiAutoFill = async () => {
@@ -173,31 +448,35 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
     setIsParsing(true);
     try {
       const parsed = await parseIntakeTextApi({ raw_text: text, use_llm: useLlmHybrid });
-      const ef = parsed.extracted_fields || {};
-      const setIfEmpty = (key: string, val: unknown) => {
+      const ef = (parsed.extracted_fields || {}) as Record<string, unknown>;
+      const setIfEmpty = (key: string, val: unknown, joiner = "\n") => {
         if (val === null || val === undefined) return;
         if ((form[key] || "").trim()) return;
         if (Array.isArray(val)) {
-          if (val.length > 0) onChangeField(key, val.map(String).join("\n"));
+          if (val.length > 0) onChangeField(key, val.map(String).join(joiner));
         } else if (String(val).trim()) {
           onChangeField(key, String(val));
         }
       };
+      setIfEmpty("patient_name", ef.patient_name);
       setIfEmpty("age_years", ef.age_years);
       setIfEmpty("sex_at_birth", ef.sex_at_birth);
       setIfEmpty("primary_site", ef.primary_site);
       setIfEmpty("histology", ef.histology);
+      setIfEmpty("clinical_t_stage", ef.clinical_t_stage);
+      setIfEmpty("clinical_n_stage", ef.clinical_n_stage);
+      setIfEmpty("clinical_m_stage", ef.clinical_m_stage);
+      setIfEmpty("stage_group", ef.stage_group);
       setIfEmpty("performance_status", ef.performance_status);
       setIfEmpty("pathology_summary", ef.pathology_summary);
-      setIfEmpty("imaging_summary", ef.imaging_summary);
-      setIfEmpty("relevant_comorbidities", ef.relevant_comorbidities);
+      setIfEmpty("imaging_summary", ef.imaging_summary ?? ef.imaging_findings);
+      setIfEmpty("relevant_comorbidities", ef.comorbidities ?? ef.relevant_comorbidities, ", ");
+      setIfEmpty("social_context", ef.social_context ?? ef.personal_history, ", ");
+      setIfEmpty("relevant_investigations", ef.relevant_investigations);
       setIfEmpty("current_medications", ef.current_medications);
       setIfEmpty("known_allergies", ef.known_allergies);
       setIfEmpty("prior_treatment", ef.prior_treatment);
       setIfEmpty("patient_goals", ef.patient_goals);
-      if (ef.primary_site && (!form.scenario_title || form.scenario_title === "Multidisciplinary oncology case")) {
-        onChangeField("scenario_title", `${String(ef.primary_site)} oncology consultation`);
-      }
       setPhiAlerts(parsed.phi_alerts || []);
       setPhiConfirmed(false);
       setSafetyFlags(parsed.safety_flags || []);
@@ -217,11 +496,11 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
     } else if (/\bmale\b|\bman\b|\b\d{2}M\b/i.test(text) && !form.sex_at_birth) {
       onChangeField("sex_at_birth", "Male");
     }
-    const tnmMatch = text.match(/\b(?:c|p)?(T[0-4][a-c]?)\s*(N[0-3][a-c]?)\s*(M[01xX])\b/i);
+    const tnmMatch = text.match(/\b(?:yc|yp|c|p)?(t[0-4][a-c]?|is|x)\s*(?:yc|yp|c|p)?(n[0-3][a-c]?|x)\s*(?:yc|yp|c|p)?(m[01xX])\b/i);
     if (tnmMatch) {
-      onChangeField("clinical_t_stage", tnmMatch[1].toUpperCase());
-      onChangeField("clinical_n_stage", tnmMatch[2].toUpperCase());
-      onChangeField("clinical_m_stage", tnmMatch[3].toUpperCase());
+      onChangeField("clinical_t_stage", normalizeTnmComponent(tnmMatch[1], "T") || `c${tnmMatch[1].toUpperCase()}`);
+      onChangeField("clinical_n_stage", normalizeTnmComponent(tnmMatch[2], "N") || `c${tnmMatch[2].toUpperCase()}`);
+      onChangeField("clinical_m_stage", normalizeTnmComponent(tnmMatch[3], "M") || `c${tnmMatch[3].toUpperCase()}`);
     }
     const siteMatch = text.match(
       /\b(oropharynx|tonsil|larynx|glottis|oral cavity|tongue|breast|rectum|rectal|cervix|cervical|lung|nsclc|prostate|glioblastoma)\b/i,
@@ -388,7 +667,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                   onFocus={() => setActiveInputKey("patient_name")}
                   onChange={(e) => onChangeField("patient_name", e.target.value)}
                   placeholder="Patient Name / ID (e.g., Synthetic Case 04)"
-                  className={`${inputClass} col-span-5`}
+                  className={`${inputClass} col-span-4`}
                 />
                 <input
                   type="text"
@@ -407,14 +686,49 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                   <option value="Female">Female</option>
                   <option value="Male">Male</option>
                 </select>
-                <input
-                  type="text"
-                  value={form.performance_status || ""}
-                  onFocus={() => setActiveInputKey("performance_status")}
-                  onChange={(e) => onChangeField("performance_status", e.target.value)}
-                  placeholder="ECOG / KPS (e.g., ECOG 1)"
-                  className={`${inputClass} col-span-3`}
-                />
+                <div className="col-span-4 flex items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Performance status scale"
+                    className="inline-flex shrink-0 rounded-lg border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {(["ECOG", "KPS"] as const).map((scale) => (
+                      <button
+                        key={scale}
+                        type="button"
+                        onClick={() => {
+                          setPerfScale(scale);
+                          if (scale === "ECOG" && !/^ecog\b/i.test(form.performance_status || "")) {
+                            onChangeField("performance_status", "");
+                          } else if (scale === "KPS" && !/^kps\b/i.test(form.performance_status || "")) {
+                            onChangeField("performance_status", "");
+                          }
+                        }}
+                        className={`rounded-md px-1.5 py-1 text-[10px] font-bold transition-colors ${
+                          perfScale === scale
+                            ? "bg-blue-600 text-white"
+                            : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                        }`}
+                      >
+                        {scale}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    aria-label="Performance status score"
+                    value={form.performance_status || ""}
+                    onFocus={() => setActiveInputKey("performance_status")}
+                    onChange={(e) => onChangeField("performance_status", e.target.value)}
+                    className={`${inputClass} min-w-0 flex-1`}
+                  >
+                    <option value="">{perfScale} Score</option>
+                    {(perfScale === "ECOG" ? ECOG_OPTIONS : KPS_OPTIONS).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -436,8 +750,12 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                   type="text"
                   value={form.scenario_title || ""}
                   onFocus={() => setActiveInputKey("scenario_title")}
-                  onChange={(e) => onChangeField("scenario_title", e.target.value)}
-                  placeholder="Case Title (e.g., Locally advanced rectal adenocarcinoma)"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTitleManualOverride(Boolean(val.trim()));
+                    onChangeField("scenario_title", val);
+                  }}
+                  placeholder="Case Title (auto-generated or custom)"
                   className={`${inputClass} col-span-12`}
                 />
                 <input
@@ -448,42 +766,106 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                   placeholder="Primary Tumor Site (e.g., Right tonsil - oropharynx)"
                   className={`${inputClass} col-span-6`}
                 />
-                <input
-                  type="text"
-                  value={form.histology || ""}
-                  onFocus={() => setActiveInputKey("histology")}
-                  onChange={(e) => onChangeField("histology", e.target.value)}
-                  placeholder="Histology (e.g., Squamous cell carcinoma)"
-                  className={`${inputClass} col-span-6`}
-                />
+                <div className="col-span-6 space-y-1.5">
+                  <select
+                    aria-label="Histology"
+                    value={
+                      histologyOtherMode ||
+                      (Boolean((form.histology || "").trim()) &&
+                        !CURATED_HISTOLOGIES.some((h) => h.toLowerCase() === (form.histology || "").trim().toLowerCase()))
+                        ? "__other__"
+                        : CURATED_HISTOLOGIES.find((h) => h.toLowerCase() === (form.histology || "").trim().toLowerCase()) || ""
+                    }
+                    onFocus={() => setActiveInputKey("histology")}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__other__") {
+                        setHistologyOtherMode(true);
+                        if (CURATED_HISTOLOGIES.some((h) => h.toLowerCase() === (form.histology || "").trim().toLowerCase())) {
+                          onChangeField("histology", "");
+                        }
+                      } else {
+                        setHistologyOtherMode(false);
+                        onChangeField("histology", val);
+                      }
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="">Select Histology...</option>
+                    {CURATED_HISTOLOGIES.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                    <option value="__other__">Other (specify)</option>
+                  </select>
+                  {(histologyOtherMode ||
+                    (Boolean((form.histology || "").trim()) &&
+                      !CURATED_HISTOLOGIES.some((h) => h.toLowerCase() === (form.histology || "").trim().toLowerCase()))) && (
+                    <input
+                      type="text"
+                      value={form.histology || ""}
+                      onFocus={() => setActiveInputKey("histology")}
+                      onChange={(e) => onChangeField("histology", e.target.value)}
+                      placeholder="Specify custom histology (e.g., Adenoid cystic carcinoma)"
+                      className={inputClass}
+                    />
+                  )}
+                </div>
                 <input
                   type="text"
                   value={form.clinical_t_stage || ""}
                   onChange={(e) => onChangeField("clinical_t_stage", e.target.value)}
-                  placeholder="cT (e.g., T3)"
+                  onBlur={(e) => {
+                    const norm = normalizeTnmComponent(e.target.value, "T");
+                    if (norm !== e.target.value) onChangeField("clinical_t_stage", norm);
+                  }}
+                  placeholder="cT (e.g., T2 or 2)"
                   className={`${inputClass} col-span-3`}
                 />
                 <input
                   type="text"
                   value={form.clinical_n_stage || ""}
                   onChange={(e) => onChangeField("clinical_n_stage", e.target.value)}
-                  placeholder="cN (e.g., N1b)"
+                  onBlur={(e) => {
+                    const norm = normalizeTnmComponent(e.target.value, "N");
+                    if (norm !== e.target.value) onChangeField("clinical_n_stage", norm);
+                  }}
+                  placeholder="cN (e.g., N2c or 2c)"
                   className={`${inputClass} col-span-3`}
                 />
                 <input
                   type="text"
                   value={form.clinical_m_stage || ""}
                   onChange={(e) => onChangeField("clinical_m_stage", e.target.value)}
-                  placeholder="cM (e.g., M0)"
+                  onBlur={(e) => {
+                    const norm = normalizeTnmComponent(e.target.value, "M");
+                    if (norm !== e.target.value) onChangeField("clinical_m_stage", norm);
+                  }}
+                  placeholder="cM (e.g., M0 or 0)"
                   className={`${inputClass} col-span-3`}
                 />
-                <input
-                  type="text"
-                  value={form.stage_group || ""}
-                  onChange={(e) => onChangeField("stage_group", e.target.value)}
-                  placeholder="Stage Group (e.g., IIIB)"
-                  className={`${inputClass} col-span-3`}
-                />
+                <div className="relative col-span-3">
+                  <input
+                    type="text"
+                    value={form.stage_group || ""}
+                    onChange={(e) => {
+                      setStageManualOverride(true);
+                      setStgAutoComputed(false);
+                      onChangeField("stage_group", e.target.value);
+                    }}
+                    placeholder="Stage Group (auto)"
+                    className={`${inputClass} pr-14`}
+                  />
+                  {stgAutoComputed && form.stage_group && (
+                    <span
+                      title="Auto-computed by STG-00"
+                      className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:text-sky-300"
+                    >
+                      STG-00
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -506,17 +888,117 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                   value={form.pathology_summary || ""}
                   onFocus={() => setActiveInputKey("pathology_summary")}
                   onChange={(e) => onChangeField("pathology_summary", e.target.value)}
-                  placeholder="Pathology summary (e.g., p16-positive, Ki-67 28%, ER+/PR+/HER2-)"
+                  placeholder="Pathology summary (e.g., Moderately differentiated SCC, DOI 7 mm, PNI absent)"
                   className={inputClass}
                 />
-                <input
-                  type="text"
-                  value={form.imaging_summary || ""}
-                  onFocus={() => setActiveInputKey("imaging_summary")}
-                  onChange={(e) => onChangeField("imaging_summary", e.target.value)}
-                  placeholder="Imaging findings (e.g., CECT neck: 1.9 cm right level II node; chest CT negative)"
-                  className={inputClass}
-                />
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-white/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Structured Staging Imaging
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setImagingRows((prev) => [
+                          ...prev,
+                          {
+                            id: `img-${Date.now()}-${prev.length}`,
+                            modality: "CECT",
+                            region: "Head & Neck",
+                            findings: "",
+                          },
+                        ])
+                      }
+                      className="rounded-full border border-blue-400/50 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-500/20 dark:text-sky-300"
+                    >
+                      + Add Imaging
+                    </button>
+                  </div>
+                  {imagingRows.map((row) => {
+                    const syncRowsToSummary = (
+                      nextRows: Array<{ id: string; modality: string; region: string; findings: string }>,
+                    ) => {
+                      const serialized = nextRows
+                        .filter((r) => r.findings.trim().length > 0)
+                        .map((r) => `${r.modality} ${r.region}: ${r.findings.trim()}`)
+                        .join("; ");
+                      onChangeField("imaging_summary", serialized);
+                    };
+                    return (
+                      <div key={row.id} className="grid grid-cols-12 items-center gap-1.5">
+                        <select
+                          aria-label="Imaging modality"
+                          value={row.modality}
+                          onChange={(e) => {
+                            const next = imagingRows.map((r) =>
+                              r.id === row.id ? { ...r, modality: e.target.value } : r,
+                            );
+                            setImagingRows(next);
+                            syncRowsToSummary(next);
+                          }}
+                          className={`${inputClass} col-span-3`}
+                        >
+                          {IMAGING_MODALITIES.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Imaging region"
+                          value={row.region}
+                          onChange={(e) => {
+                            const next = imagingRows.map((r) =>
+                              r.id === row.id ? { ...r, region: e.target.value } : r,
+                            );
+                            setImagingRows(next);
+                            syncRowsToSummary(next);
+                          }}
+                          className={`${inputClass} col-span-3`}
+                        >
+                          {IMAGING_REGIONS.map((reg) => (
+                            <option key={reg} value={reg}>
+                              {reg}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={row.findings}
+                          onChange={(e) => {
+                            const next = imagingRows.map((r) =>
+                              r.id === row.id ? { ...r, findings: e.target.value } : r,
+                            );
+                            setImagingRows(next);
+                            syncRowsToSummary(next);
+                          }}
+                          placeholder="Findings (e.g., 3x2 cm tip of tongue, negative)"
+                          className={`${inputClass} col-span-5`}
+                        />
+                        <button
+                          type="button"
+                          aria-label="Remove imaging row"
+                          onClick={() => {
+                            const next = imagingRows.filter((r) => r.id !== row.id);
+                            setImagingRows(next);
+                            syncRowsToSummary(next);
+                          }}
+                          className="col-span-1 flex items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/10 hover:text-rose-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <input
+                    type="text"
+                    value={form.imaging_summary || ""}
+                    onFocus={() => setActiveInputKey("imaging_summary")}
+                    onChange={(e) => onChangeField("imaging_summary", e.target.value)}
+                    placeholder="Imaging findings summary (auto-filled from rows above or free text)"
+                    className={inputClass}
+                  />
+                </div>
               </div>
             </div>
 
@@ -541,28 +1023,324 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                 placeholder="Summarize the patient history, comorbidities, prior treatments, and specific questions for the MDT board..."
                 className={`${inputClass} resize-none`}
               />
-              <div className="mt-3 grid grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  value={form.relevant_comorbidities || ""}
-                  onChange={(e) => onChangeField("relevant_comorbidities", e.target.value)}
-                  placeholder="Comorbidities (e.g., CKD, T2DM)"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={form.prior_treatment || ""}
-                  onChange={(e) => onChangeField("prior_treatment", e.target.value)}
-                  placeholder="Prior treatment"
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  value={form.patient_goals || ""}
-                  onChange={(e) => onChangeField("patient_goals", e.target.value)}
-                  placeholder="Patient priorities / goals"
-                  className={inputClass}
-                />
+              <div className="mt-3 space-y-2.5">
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Comorbidities
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleComorbChip("Nil / None")}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        isNoneComorbSelected
+                          ? "border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      }`}
+                    >
+                      Nil / None
+                    </button>
+                    {CURATED_COMORBIDITIES.map((chip) => {
+                      const active =
+                        !isNoneComorbSelected &&
+                        parsedComorbTokens.some((t) => t.toLowerCase() === chip.toLowerCase());
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => toggleComorbChip(chip)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:bg-sky-500/20 dark:text-sky-200"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setOtherComorbOpen((v) => !v)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        otherComorbOpen || otherComorbText.trim()
+                          ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:text-sky-200"
+                          : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      }`}
+                    >
+                      Other
+                    </button>
+                  </div>
+                  {otherComorbOpen && (
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        type="text"
+                        value={otherComorbText}
+                        onChange={(e) => setOtherComorbText(e.target.value)}
+                        placeholder="Add custom comorbidity (e.g., Baseline sensorineural hearing loss)"
+                        className={`${inputClass} flex-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const custom = otherComorbText.trim();
+                          if (!custom) return;
+                          const base = parsedComorbTokens.filter(
+                            (t) => !/^(?:none|nil|no|n\/a|na|no known comorbidities)$/i.test(t),
+                          );
+                          if (!base.some((t) => t.toLowerCase() === custom.toLowerCase())) {
+                            onChangeField("relevant_comorbidities", [...base, custom].join(", "));
+                          }
+                          setOtherComorbText("");
+                          setOtherComorbOpen(false);
+                        }}
+                        className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-3">
+                  <input
+                    type="text"
+                    value={form.prior_treatment || ""}
+                    onChange={(e) => onChangeField("prior_treatment", e.target.value)}
+                    placeholder="Prior treatment (or None)"
+                    className={inputClass}
+                  />
+
+                  {/* Patient Priorities & Goals Chip Grid */}
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Patient Priorities &amp; Goals
+                    </div>
+                    {(() => {
+                      const goalTokens = (form.patient_goals || "")
+                        .split(/[\n,;]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const isNoneGoals =
+                        goalTokens.length > 0 &&
+                        goalTokens.every((t) => /^(?:none|nil|no|n\/a|na)$/i.test(t));
+                      const toggleGoal = (chip: string) => {
+                        if (chip === "Nil / None") {
+                          setOtherGoalOpen(false);
+                          setOtherGoalText("");
+                          onChangeField("patient_goals", isNoneGoals ? "" : "None");
+                          return;
+                        }
+                        const existing = goalTokens.filter((t) => !/^(?:none|nil|no|n\/a|na)$/i.test(t));
+                        const has = existing.some((t) => t.toLowerCase() === chip.toLowerCase());
+                        const next = has
+                          ? existing.filter((t) => t.toLowerCase() !== chip.toLowerCase())
+                          : [...existing, chip];
+                        onChangeField("patient_goals", next.join(", "));
+                      };
+                      return (
+                        <>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleGoal("Nil / None")}
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                isNoneGoals
+                                  ? "border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              }`}
+                            >
+                              Nil / None
+                            </button>
+                            {CURATED_GOALS.map((chip) => {
+                              const active =
+                                !isNoneGoals &&
+                                goalTokens.some((t) => t.toLowerCase() === chip.toLowerCase());
+                              return (
+                                <button
+                                  key={chip}
+                                  type="button"
+                                  onClick={() => toggleGoal(chip)}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                    active
+                                      ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:bg-sky-500/20 dark:text-sky-200"
+                                      : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                  }`}
+                                >
+                                  {chip}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => setOtherGoalOpen((v) => !v)}
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                otherGoalOpen || otherGoalText.trim()
+                                  ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:text-sky-200"
+                                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              }`}
+                            >
+                              Other
+                            </button>
+                          </div>
+                          {otherGoalOpen && (
+                            <div className="mt-2 flex gap-2">
+                              <input
+                                type="text"
+                                value={otherGoalText}
+                                onChange={(e) => setOtherGoalText(e.target.value)}
+                                placeholder="Add custom patient priority/goal"
+                                className={`${inputClass} flex-1`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const custom = otherGoalText.trim();
+                                  if (!custom) return;
+                                  const base = goalTokens.filter((t) => !/^(?:none|nil|no|n\/a|na)$/i.test(t));
+                                  if (!base.some((t) => t.toLowerCase() === custom.toLowerCase())) {
+                                    onChangeField("patient_goals", [...base, custom].join(", "));
+                                  }
+                                  setOtherGoalText("");
+                                  setOtherGoalOpen(false);
+                                }}
+                                className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Personal & Habit History Chip Grid */}
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Personal &amp; Habit History
+                    </div>
+                    {(() => {
+                      const habitTokens = (form.social_context || "")
+                        .split(/[\n,;]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const isNoneHabits =
+                        habitTokens.length > 0 &&
+                        habitTokens.every((t) => /^(?:none|nil|no|n\/a|na|no habits|nil \/ no habits)$/i.test(t));
+                      const toggleHabit = (chip: string) => {
+                        if (chip === "Nil / No Habits") {
+                          setOtherHabitOpen(false);
+                          setOtherHabitText("");
+                          setHabitDetails("");
+                          onChangeField("social_context", isNoneHabits ? "" : "None");
+                          return;
+                        }
+                        const existing = habitTokens.filter(
+                          (t) => !/^(?:none|nil|no|n\/a|na|no habits|nil \/ no habits)$/i.test(t),
+                        );
+                        const has = existing.some((t) => t.toLowerCase() === chip.toLowerCase());
+                        const next = has
+                          ? existing.filter((t) => t.toLowerCase() !== chip.toLowerCase())
+                          : [...existing, chip];
+                        onChangeField("social_context", next.join(", "));
+                      };
+                      return (
+                        <>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleHabit("Nil / No Habits")}
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                isNoneHabits
+                                  ? "border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              }`}
+                            >
+                              Nil / No Habits
+                            </button>
+                            {CURATED_HABITS.map((chip) => {
+                              const active =
+                                !isNoneHabits &&
+                                habitTokens.some((t) => t.toLowerCase() === chip.toLowerCase());
+                              return (
+                                <button
+                                  key={chip}
+                                  type="button"
+                                  onClick={() => toggleHabit(chip)}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                    active
+                                      ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:bg-sky-500/20 dark:text-sky-200"
+                                      : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                  }`}
+                                >
+                                  {chip}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => setOtherHabitOpen((v) => !v)}
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                otherHabitOpen || otherHabitText.trim()
+                                  ? "border-blue-500 bg-blue-500/15 text-blue-700 dark:border-sky-400 dark:text-sky-200"
+                                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              }`}
+                            >
+                              Other
+                            </button>
+                          </div>
+                          {otherHabitOpen && (
+                            <div className="mt-2 flex gap-2">
+                              <input
+                                type="text"
+                                value={otherHabitText}
+                                onChange={(e) => setOtherHabitText(e.target.value)}
+                                placeholder="Add custom habit/exposure history"
+                                className={`${inputClass} flex-1`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const custom = otherHabitText.trim();
+                                  if (!custom) return;
+                                  const base = habitTokens.filter(
+                                    (t) => !/^(?:none|nil|no|n\/a|na|no habits|nil \/ no habits)$/i.test(t),
+                                  );
+                                  if (!base.some((t) => t.toLowerCase() === custom.toLowerCase())) {
+                                    onChangeField("social_context", [...base, custom].join(", "));
+                                  }
+                                  setOtherHabitText("");
+                                  setOtherHabitOpen(false);
+                                }}
+                                className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={habitDetails}
+                            onChange={(e) => setHabitDetails(e.target.value)}
+                            onBlur={() => {
+                              const det = habitDetails.trim();
+                              if (!det) return;
+                              const base = habitTokens.filter(
+                                (t) => !/^(?:none|nil|no|n\/a|na|no habits|nil \/ no habits)$/i.test(t),
+                              );
+                              if (!base.some((t) => t.toLowerCase() === det.toLowerCase())) {
+                                onChangeField("social_context", [...base, det].join(", "));
+                              }
+                              setHabitDetails("");
+                            }}
+                            placeholder="Optional habit details (e.g., 20 pack-years, quit 2024)"
+                            className={`${inputClass} mt-2`}
+                          />
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -600,7 +1378,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
             <button
               type="button"
               disabled={(phiAlerts.length > 0 || (intakeSession?.screening?.phi_alerts?.length ?? 0) > 0) && !phiConfirmed}
-              onClick={onProceedToAudit}
+              onClick={handleProceedNormalized}
               className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition-all hover:from-emerald-400 hover:to-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span>Audit Case Details</span>
@@ -652,6 +1430,22 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                 AI Auto-Fill
               </button>
             </div>
+            {voiceNotice && (
+              <div
+                role="status"
+                className="mt-2.5 flex items-start justify-between gap-2 rounded-xl border border-amber-300/80 bg-amber-50/90 px-3 py-2 text-[11px] leading-snug text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200"
+              >
+                <span>{voiceNotice}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss voice notice"
+                  onClick={() => setVoiceNotice(null)}
+                  className="shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-200/60 dark:text-amber-300 dark:hover:bg-amber-900/60"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {onStartIntakeSession && onSendIntakeReply && onDeclineIntakeDomain && (
@@ -662,6 +1456,7 @@ export const Page2Intake: React.FC<Page2IntakeProps> = ({
                 onStartSession={onStartIntakeSession}
                 onSendReply={onSendIntakeReply}
                 onDeclineDomain={onDeclineIntakeDomain}
+                onFinishAndAudit={handleProceedNormalized}
               />
             </div>
           )}

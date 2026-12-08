@@ -299,10 +299,48 @@ class SelectedAgentsRequest(StrictModel):
 
 
 class CaseIntakeScreenRequest(StrictModel):
-    """Deterministic screening request; declined domains remain explicit gaps."""
+    """Deterministic screening request; accepts flexible shorthand keys and normalizes into SyntheticCase."""
 
     case: SyntheticCase
     declined_domains: list[str] = Field(default_factory=list, max_length=6)
+    use_llm_questions: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_flexible_payload(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        declined = data.get("declined_domains", [])
+        use_llm_q = data.get("use_llm_questions", True)
+        raw_case = data.get("case") if isinstance(data.get("case"), dict) else {
+            k: v for k, v in data.items() if k not in ("declined_domains", "use_llm_questions")
+        }
+        if not isinstance(raw_case, dict):
+            return data
+        c = dict(raw_case)
+        alias_map = {
+            "t_stage": "clinical_t_stage",
+            "n_stage": "clinical_n_stage",
+            "m_stage": "clinical_m_stage",
+            "comorbidities": "relevant_comorbidities",
+            "staging_imaging": "imaging_summary",
+            "personal_history": "social_context",
+        }
+        for old_k, new_k in alias_map.items():
+            if old_k in c and new_k not in c:
+                c[new_k] = c.pop(old_k)
+        diag = str(c.pop("diagnosis", "") or "").strip()
+        site = str(c.get("primary_site") or "").strip()
+        if not str(c.get("scenario_title") or "").strip():
+            c["scenario_title"] = diag or (f"{site} MDT Case" if site else "Pre-MDT Case")
+        if len(str(c.get("case_summary") or "").strip()) < 10:
+            parts = [p for p in (diag, site, str(c.get("histology") or "").strip(), str(c.get("clinical_t_stage") or "").strip(), str(c.get("clinical_n_stage") or "").strip(), str(c.get("clinical_m_stage") or "").strip()) if p]
+            summary = " ".join(parts).strip()
+            c["case_summary"] = summary if len(summary) >= 10 else f"Pre-MDT intake case: {c['scenario_title']}."
+        for list_k in ("relevant_comorbidities", "prior_treatment", "patient_goals", "social_context", "relevant_investigations"):
+            if isinstance(c.get(list_k), str):
+                c[list_k] = [s.strip() for s in c[list_k].replace("\n", ",").split(",") if s.strip()]
+        return {"case": c, "declined_domains": declined, "use_llm_questions": bool(use_llm_q)}
 
 
 class IntakeSessionCreateRequest(StrictModel):
@@ -332,6 +370,7 @@ class IntakePromoteRequest(StrictModel):
 
     patient_name: str = Field(min_length=2, max_length=120)
     patient_id: str | None = Field(default=None, min_length=36, max_length=36, pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+    existing_patient_id: str | None = Field(default=None, min_length=36, max_length=36, pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
 
 
 class IntakeParseRequest(StrictModel):

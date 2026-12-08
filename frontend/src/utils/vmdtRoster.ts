@@ -1,5 +1,6 @@
 import type { Agent, SyntheticCasePayload } from "../types.js";
 import type {
+  AgentSeatStatus,
   ArchivedCase,
   AuditFinding,
   TeamDefinition,
@@ -184,17 +185,59 @@ export function buildDefaultAuditFindings(
 ): AuditFinding[] {
   const findings: AuditFinding[] = [];
 
+  const siteLower = (caseData.primary_site || "").toLowerCase();
   if (!caseData.pathology_summary || !caseData.pathology_summary.trim()) {
+    const isBreast = siteLower.includes("breast");
+    const isOropharynx = /\b(oropharynx|tonsil|base of tongue|bot)\b/i.test(siteLower);
+    const isOral = !isOropharynx && /\b(oral|tongue|buccal|floor of mouth|gingiva|alveolus|retromolar|rmt|palate)\b/i.test(siteLower);
+    const isLung = /\b(lung|nsclc|sclc)\b/i.test(siteLower);
+    const isProstate = siteLower.includes("prostate");
+    const isRectum = /\b(rectum|rectal)\b/i.test(siteLower);
+    const isCervix = /\b(cervix|cervical)\b/i.test(siteLower);
+
+    const title = isBreast
+      ? "Breast pathology, ER/PR/HER2 & Ki-67 status missing"
+      : isOral
+        ? "Oral Cavity histopathology, Depth of Invasion (DOI), grade & PNI/LVI missing"
+        : isOropharynx
+          ? "Oropharynx histopathology & p16/HPV status missing"
+          : isLung
+            ? "Thoracic pathology & EGFR/ALK/ROS1/PD-L1 biomarkers missing"
+            : isProstate
+              ? "Prostate biopsy Gleason/ISUP Grade Group & PSA missing"
+              : isRectum
+                ? "Rectal biopsy histology & MMR/MSI status missing"
+                : isCervix
+                  ? "Cervical biopsy histology & grade missing"
+                  : "Detailed histopathology & site-relevant markers missing";
+
+    const description = isBreast
+      ? "Confirm ER, PR, HER2 (IHC/FISH), Ki-67, and histologic grade/margins."
+      : isOral
+        ? "Confirm Depth of Invasion (DOI in mm), histologic grade, PNI/LVI, and margin status."
+        : isOropharynx
+          ? "Confirm squamous histology and p16/HPV status for AJCC 8th staging."
+          : isLung
+            ? "Confirm NSCLC/SCLC subtype and molecular/PD-L1 panel."
+            : "Confirm histopathology and relevant site-specific pathologic risk factors.";
+
+    const placeholder = isBreast
+      ? "e.g., IDC Grade 2, ER+ 90%, PR+ 80%, HER2 0, Ki-67 18%"
+      : isOral
+        ? "e.g., Moderately differentiated SCC, DOI 7 mm, PNI absent, LVI absent"
+        : isOropharynx
+          ? "e.g., p16-positive squamous cell carcinoma"
+          : "Enter biopsy histology, grade, and site-specific markers...";
+
     findings.push({
       id: "audit-pathology-summary",
       severity: "critical",
       specialty: "System, Evidence & Governance",
       fieldKey: "pathology_summary",
       domain: "pathology",
-      title: "Histopathology, receptor / biomarker panel, or Ki-67 status missing",
-      description:
-        "Confirm detailed histopathology, margin/grade markers (e.g., Ki-67, HER2, ER/PR, or p16/HPV status) so systemic and radiation plans align accurately.",
-      placeholder: "Enter Ki-67 proliferation index, IHC/p16/HER2 status, or biopsy details...",
+      title,
+      description,
+      placeholder,
     });
   }
 
@@ -240,7 +283,10 @@ export function buildDefaultAuditFindings(
     });
   }
 
-  if (!caseData.relevant_comorbidities || caseData.relevant_comorbidities.length === 0) {
+  const hasComorbEntry =
+    Array.isArray(caseData.relevant_comorbidities) &&
+    caseData.relevant_comorbidities.some((c) => c && c.trim().length > 0);
+  if (!hasComorbEntry) {
     findings.push({
       id: "audit-comorbidities",
       severity: "recommended",
@@ -249,8 +295,8 @@ export function buildDefaultAuditFindings(
       domain: "comorbidities",
       title: "Organ function, renal clearance & comorbidities not listed",
       description:
-        "Specify baseline renal/cardiac/audiology history or state 'None reported' for cisplatin vs carboplatin eligibility.",
-      placeholder: "e.g., Hypertension, eGFR 78 mL/min, no baseline neuropathy",
+        "Specify baseline renal/cardiac/audiology history or select 'Nil / None' on Page 2.",
+      placeholder: "e.g., None (or Hypertension, eGFR 78 mL/min)",
     });
   }
 
@@ -455,7 +501,143 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function buildRoundsPayload(item: ArchivedCase) {
+function isSystemPromptPlaceholder(text: string | null | undefined): boolean {
+  const s = (text || "").trim();
+  return !s || /^You are (?:the|an?)\b/i.test(s);
+}
+
+function sanitizeFileSegment(raw: string): string {
+  return raw
+    .replace(/[/\\:*?"<>|]+/g, "-")
+    .replace(/[\s,()]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+}
+
+export function buildExportFilenameBase(item: ArchivedCase): string {
+  const rawName = (item.patientName || "").trim();
+  const namePart =
+    rawName && !/^unknown\b/i.test(rawName)
+      ? sanitizeFileSegment(rawName)
+      : sanitizeFileSegment(item.caseCode || item.id || "case");
+  const ageSexPart = sanitizeFileSegment((item.ageSex || "").replace(/\//g, "-"));
+  const diagSource = (item.diagnosis || item.primarySite || "").trim();
+  const diagPart = sanitizeFileSegment(diagSource);
+  return [namePart, ageSexPart, diagPart].filter(Boolean).join("_") || "mdt-case";
+}
+
+export async function hydrateArchivedCaseForExport(
+  item: ArchivedCase,
+  apiBase = "",
+): Promise<ArchivedCase> {
+  if (!item.runId) return item;
+  const existingRounds = buildRoundsPayload(item);
+  const hasRealMultiRound =
+    existingRounds.length >= 2 &&
+    existingRounds.every((r) => r.agents.every((a) => !isSystemPromptPlaceholder(a.statement)));
+  if (hasRealMultiRound && item.chairReport) return item;
+
+  try {
+    const nextTranscripts: NonNullable<ArchivedCase["roundTranscripts"]> = {
+      ...(item.roundTranscripts ?? {}),
+    };
+    const [r1Res, r2Res, r3Res, r4Res, repRes] = await Promise.all([
+      fetch(`${apiBase}/api/runs/${item.runId}/results`).catch(() => null),
+      fetch(`${apiBase}/api/runs/${item.runId}/rounds/2`).catch(() => null),
+      fetch(`${apiBase}/api/runs/${item.runId}/rounds/3`).catch(() => null),
+      fetch(`${apiBase}/api/runs/${item.runId}/rounds/4`).catch(() => null),
+      fetch(`${apiBase}/api/runs/${item.runId}/report`).catch(() => null),
+    ]);
+
+    if (r1Res?.ok) {
+      const body = (await r1Res.json()) as { results?: Array<Record<string, unknown>> };
+      const r1Map: Record<string, NonNullable<ArchivedCase["roundTranscripts"]>[number][string]> = {};
+      for (const row of body.results || []) {
+        const aid = String(row.agent_id || "");
+        if (!aid) continue;
+        const a = (row.assessment || {}) as Record<string, unknown>;
+        const concl = String(a.simplified_conclusion || a.provisional_conclusion || "").trim();
+        const stmt = String(
+          a.spoken_statement ||
+            [a.provisional_conclusion, a.preferred_educational_option, a.perspective_summary]
+              .filter((x) => typeof x === "string" && x.trim())
+              .join("\n\n") ||
+            (row.error_message ? `Error: ${row.error_message}` : ""),
+        ).trim();
+        r1Map[aid] = {
+          status: (row.status as AgentSeatStatus) || "completed",
+          conclusion: concl,
+          statement: stmt || concl,
+          redFlag: Boolean(a.red_flag),
+          redFlagReason: typeof a.red_flag_reason === "string" ? a.red_flag_reason : null,
+          stanceStatus: typeof a.stance_status === "string" ? a.stance_status : undefined,
+        };
+      }
+      if (Object.keys(r1Map).length > 0) nextTranscripts[1] = r1Map;
+    }
+
+    for (const [rNum, res] of [
+      [2, r2Res],
+      [3, r3Res],
+      [4, r4Res],
+    ] as const) {
+      if (!res?.ok) continue;
+      const body = (await res.json()) as { results?: Array<Record<string, unknown>> };
+      const rMap: Record<string, NonNullable<ArchivedCase["roundTranscripts"]>[number][string]> = {};
+      for (const row of body.results || []) {
+        const aid = String(row.agent_id || "");
+        if (!aid) continue;
+        const r = (row.result || {}) as Record<string, unknown>;
+        const concl = String(
+          r.simplified_conclusion ||
+            r.provisional_conclusion ||
+            r.primary_recommendation ||
+            r.chair_conclusion ||
+            "",
+        ).trim();
+        const stmt = String(
+          r.spoken_statement ||
+            r.response_to_other_perspectives ||
+            r.overall_educational_synthesis ||
+            r.position_change_reason ||
+            concl ||
+            (row.error_message ? `Error: ${row.error_message}` : ""),
+        ).trim();
+        rMap[aid] = {
+          status: (row.status as AgentSeatStatus) || "completed",
+          conclusion: concl,
+          statement: stmt || concl,
+          redFlag: Boolean(r.red_flag),
+          redFlagReason: typeof r.red_flag_reason === "string" ? r.red_flag_reason : null,
+          stanceStatus:
+            typeof r.stance_status === "string"
+              ? r.stance_status
+              : typeof r.revised_position === "string"
+                ? r.revised_position
+                : typeof r.final_position === "string"
+                  ? r.final_position
+                  : undefined,
+        };
+      }
+      if (Object.keys(rMap).length > 0) nextTranscripts[rNum] = rMap;
+    }
+
+    let nextChair = item.chairReport ?? null;
+    if (repRes?.ok) {
+      nextChair = (await repRes.json()) as Record<string, unknown>;
+    }
+
+    return {
+      ...item,
+      roundTranscripts: nextTranscripts,
+      chairReport: nextChair,
+    };
+  } catch {
+    return item;
+  }
+}
+
+export function buildRoundsPayload(item: ArchivedCase) {
   const agentLookup = new Map(item.participatingAgents.map((a) => [a.id, a]));
   return [1, 2, 3, 4]
     .map((roundNumber) => {
@@ -463,32 +645,40 @@ function buildRoundsPayload(item: ArchivedCase) {
       if (roundMap && Object.keys(roundMap).length > 0) {
         return {
           roundNumber,
-          agents: Object.entries(roundMap).map(([agentId, entry]) => {
-            const meta = agentLookup.get(agentId);
-            return {
-              agentId,
-              name: meta?.name ?? agentId,
-              specialty: meta?.specialty ?? "",
-              status: entry.status ?? "completed",
-              stanceStatus: entry.stanceStatus ?? null,
-              conclusion: entry.conclusion ?? "",
-              statement: entry.statement ?? entry.conclusion ?? "",
-              redFlag: Boolean(entry.redFlag),
-              redFlagReason: entry.redFlagReason ?? null,
-            };
-          }),
+          agents: Object.entries(roundMap)
+            .map(([agentId, entry]) => {
+              const meta = agentLookup.get(agentId);
+              const conclusion = isSystemPromptPlaceholder(entry.conclusion) ? "" : (entry.conclusion ?? "");
+              const statement = isSystemPromptPlaceholder(entry.statement)
+                ? conclusion
+                : (entry.statement ?? conclusion);
+              return {
+                agentId,
+                name: meta?.name ?? agentId,
+                specialty: meta?.specialty ?? "",
+                status: entry.status ?? "completed",
+                stanceStatus: entry.stanceStatus ?? null,
+                conclusion,
+                statement,
+                redFlag: Boolean(entry.redFlag),
+                redFlagReason: entry.redFlagReason ?? null,
+              };
+            })
+            .filter((a) => Boolean(a.statement || a.conclusion)),
         };
       }
       const fallbackAgents = item.participatingAgents
         .map((a) => {
-          const stmt = a.roundOutputs?.[roundNumber] ?? (roundNumber === 1 ? a.conclusion : "");
+          const rawStmt = a.roundOutputs?.[roundNumber] ?? (roundNumber === 1 ? a.conclusion : "");
+          const stmt = isSystemPromptPlaceholder(rawStmt) ? "" : rawStmt;
+          const concl = isSystemPromptPlaceholder(a.conclusion) ? "" : a.conclusion;
           return {
             agentId: a.id,
             name: a.name,
             specialty: a.specialty,
             status: a.status,
             stanceStatus: null,
-            conclusion: a.conclusion,
+            conclusion: concl,
             statement: stmt,
             redFlag: false,
             redFlagReason: null,
@@ -501,7 +691,7 @@ function buildRoundsPayload(item: ArchivedCase) {
 }
 
 export function exportCaseAsJson(item: ArchivedCase): void {
-  const safeCode = (item.caseCode || item.id || "case").replace(/[^a-zA-Z0-9_-]+/g, "-");
+  const fileBase = buildExportFilenameBase(item);
   const fullPayload = {
     exportedAt: new Date().toISOString(),
     educational_simulation_only: true,
@@ -541,7 +731,7 @@ export function exportCaseAsJson(item: ArchivedCase): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `virtual-mdt-${safeCode}-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `${fileBase}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -559,6 +749,8 @@ export function exportCaseAsPdf(
   includeBranding: boolean,
   mode: "summary" | "complete" = "summary",
 ): void {
+  const fileBase = buildExportFilenameBase(item);
+  const pdfTitle = mode === "complete" ? `${fileBase}_Complete` : `${fileBase}_Summary`;
   const headerHtml = `
   <div class="header">
     <div>
@@ -747,7 +939,7 @@ export function exportCaseAsPdf(
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${escapeHtml(item.caseCode)} — Virtual MDT ${mode === "complete" ? "Complete Simulation" : "Consensus"} Report</title>
+  <title>${escapeHtml(pdfTitle)}</title>
   <style>
     @page { margin: 16mm; }
     body { font-family: "Segoe UI", system-ui, sans-serif; color: #0f172a; margin: 28px; line-height: 1.48; font-size: 13px; }

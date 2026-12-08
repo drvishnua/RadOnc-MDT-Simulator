@@ -26,6 +26,7 @@ interface Page6PastCasesProps {
   onExportCompletePdf: (c: ArchivedCase) => void;
   onExportJson: (c: ArchivedCase) => void;
   onDeleteCase: (id: string) => void;
+  onDeleteAllCases?: () => Promise<void> | void;
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode {
@@ -53,6 +54,7 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   onExportCompletePdf,
   onExportJson,
   onDeleteCase,
+  onDeleteAllCases,
 }) => {
   const [search, setSearch] = useState("");
   const [siteFilter, setSiteFilter] = useState("");
@@ -61,6 +63,8 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
   const [dateOrder, setDateOrder] = useState<"desc" | "asc">("desc");
   const [selectedId, setSelectedId] = useState<string | null>(cases[0]?.id ?? null);
   const [deleteTarget, setDeleteTarget] = useState<ArchivedCase | null>(null);
+  const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
+  const [deleteAllError, setDeleteAllError] = useState<string | null>(null);
   const [showAllPanelists, setShowAllPanelists] = useState(false);
 
   const siteOptions = useMemo(
@@ -212,7 +216,25 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
             Clear Filters
           </button>
         )}
+        {onDeleteAllCases && cases.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteAllError(null);
+              setConfirmDeleteAllOpen(true);
+            }}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete All Cases
+          </button>
+        )}
       </div>
+      {deleteAllError && (
+        <div className="mx-6 mb-3 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+          {deleteAllError}
+        </div>
+      )}
 
       {/* Split Master-Detail Workspace */}
       <div className="grid min-h-0 flex-1 grid-cols-12 gap-5 overflow-hidden px-6 pb-5">
@@ -604,6 +626,24 @@ export const Page6PastCases: React.FC<Page6PastCasesProps> = ({
             onDeleteCase(deleteTarget.id);
           }
           setDeleteTarget(null);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDeleteAllOpen}
+        variant="danger"
+        title="Delete all archived cases?"
+        message={`This will permanently delete all ${cases.length} case(s), intake sessions, and MDT simulation runs from the local database.`}
+        confirmLabel="Delete All Cases"
+        onCancel={() => setConfirmDeleteAllOpen(false)}
+        onConfirm={async () => {
+          setConfirmDeleteAllOpen(false);
+          if (!onDeleteAllCases) return;
+          try {
+            setDeleteAllError(null);
+            await onDeleteAllCases();
+          } catch (err) {
+            setDeleteAllError(err instanceof Error ? err.message : "Failed to delete all cases.");
+          }
         }}
       />
     </section>

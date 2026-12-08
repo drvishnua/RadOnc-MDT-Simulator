@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 import sys
-
+import threading
+import time
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import ValidationError
@@ -42,43 +47,164 @@ class AgentGenerationError(Exception):
     """Raised when model output cannot be accepted as a safe structured assessment."""
 
 
+_OLLAMA_START_LOCK = threading.Lock()
+_LOCAL_OLLAMA_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_REAL_SUBPROCESS_POPEN = subprocess.Popen
+
+
+def is_local_ollama_url(base_url: str) -> bool:
+    """Return True only when base_url points to a local loopback host."""
+    try:
+        host = (urlparse(base_url).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return host in _LOCAL_OLLAMA_HOSTS
+
+
+def local_httpx_kwargs(base_url: str, client_cls: Any = httpx.AsyncClient) -> dict[str, Any]:
+    """Disable env HTTP_PROXY/HTTPS_PROXY for local loopback Ollama URLs when supported by client_cls."""
+    if not is_local_ollama_url(base_url):
+        return {}
+    try:
+        sig = inspect.signature(client_cls.__init__)
+        if "trust_env" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            return {"trust_env": False}
+    except (TypeError, ValueError):
+        pass
+    return {}
+
+
+def _find_ollama_binary() -> str | None:
+    """Locate the Ollama CLI executable without shell expansion."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            candidate = Path(local_app) / "Programs" / "Ollama" / "ollama.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _probe_ollama_tags_sync(base_url: str) -> bool:
+    """Return True if <base_url>/api/tags responds with HTTP 200."""
+    url = f"{base_url.rstrip('/')}/api/tags"
+    try:
+        with httpx.Client(
+            timeout=1.5,
+            trust_env=not is_local_ollama_url(base_url),
+        ) as client:
+            resp = client.get(url)
+            return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def ensure_ollama_running(
+    timeout_s: float = 10.0,
+    *,
+    allow_in_pytest: bool = False,
+    skip_initial_probe: bool = False,
+) -> dict[str, Any]:
+    """Ensure local Ollama daemon is running; spawn `ollama serve` detached if stopped."""
+    try:
+        route = resolve_tier_route("mdt_panelists")
+        base_url = str(route.get("base_url") or OLLAMA_BASE_URL)
+    except Exception:
+        base_url = OLLAMA_BASE_URL
+
+    if not is_local_ollama_url(base_url):
+        return {"running": False, "started": False, "skipped_remote": True, "error": None}
+
+    if not skip_initial_probe and _probe_ollama_tags_sync(base_url):
+        return {"running": True, "started": False, "error": None}
+
+    popen_mocked = subprocess.Popen is not _REAL_SUBPROCESS_POPEN
+    if os.getenv("PYTEST_CURRENT_TEST") and not allow_in_pytest and not popen_mocked:
+        return {"running": False, "started": False, "error": "Skipped auto-spawn during pytest."}
+
+    with _OLLAMA_START_LOCK:
+        if not skip_initial_probe and _probe_ollama_tags_sync(base_url):
+            return {"running": True, "started": False, "error": None}
+
+        ollama_bin = _find_ollama_binary()
+        if not ollama_bin:
+            return {"running": False, "started": False, "error": "Ollama binary not found on PATH."}
+
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "shell": False,
+        }
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        try:
+            subprocess.Popen([ollama_bin, "serve"], **popen_kwargs)
+        except Exception as err:
+            return {"running": False, "started": False, "error": str(err)}
+
+        if skip_initial_probe:
+            return {"running": True, "started": True, "error": None}
+
+        deadline = time.monotonic() + max(0.5, float(timeout_s))
+        while time.monotonic() < deadline:
+            if _probe_ollama_tags_sync(base_url):
+                return {"running": True, "started": True, "error": None}
+            time.sleep(0.4)
+
+        return {"running": False, "started": True, "error": "Timed out waiting for Ollama daemon."}
+
+
+async def ensure_local_ollama_preflight(tier: str = "mdt_panelists") -> None:
+    """Ensure local Ollama daemon is running when tier resolves to local ollama."""
+    try:
+        if str(resolve_tier_route(tier).get("provider") or "ollama").strip().lower() == "ollama":
+            await asyncio.to_thread(ensure_ollama_running)
+    except Exception as exc:
+        logger.warning("Ollama pre-flight warning before starting run: %s", exc)
+
+
 async def ensure_ollama_service_and_model(auto_pull: bool = True) -> dict[str, object]:
     """Ensure Ollama daemon is running locally and the configured model is installed.
 
-    If Ollama is unreachable, attempts to spawn `ollama serve` in the background.
+    If Ollama is unreachable, delegates to `ensure_ollama_running()` to spawn `ollama serve`.
     If the configured model is not installed and auto_pull is True, triggers background pull.
     """
     status = await _probe_ollama()
     if not status.get("reachable"):
-        ollama_bin = shutil.which("ollama")
-        if ollama_bin:
-            logger.info("Ollama is unreachable. Attempting to start local Ollama daemon...")
-            try:
-                # Windows background process without popping windows
-                creationflags = 0
-                if sys.platform == "win32":
-                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-                subprocess.Popen(
-                    [ollama_bin, "serve"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=creationflags,
-                )
-                # Allow up to 4 seconds for daemon to begin listening
-                for _ in range(8):
-                    await asyncio.sleep(0.5)
-                    status = await _probe_ollama()
-                    if status.get("reachable"):
-                        logger.info("Ollama daemon started successfully.")
-                        break
-            except Exception as err:
-                logger.warning("Failed to auto-spawn Ollama daemon: %s", err)
+        start_res = await asyncio.to_thread(
+            ensure_ollama_running,
+            skip_initial_probe=True,
+        )
+        if start_res.get("started"):
+            for _ in range(8):
+                await asyncio.sleep(0.5)
+                status = await _probe_ollama()
+                if status.get("reachable"):
+                    break
+        elif start_res.get("running"):
+            status = await _probe_ollama()
 
     # If reachable but configured model is missing, trigger pull
     if status.get("reachable") and not status.get("configured_model_installed") and auto_pull:
         logger.info("Configured model %s not found. Triggering pull via Ollama API...", OLLAMA_MODEL)
         try:
-            async with httpx.AsyncClient(base_url=OLLAMA_BASE_URL, timeout=10.0) as client:
+            async with httpx.AsyncClient(
+                base_url=OLLAMA_BASE_URL,
+                timeout=10.0,
+                trust_env=not is_local_ollama_url(OLLAMA_BASE_URL),
+            ) as client:
                 await client.post("/api/pull", json={"name": OLLAMA_MODEL, "stream": False})
                 status = await _probe_ollama()
         except Exception as pull_err:
@@ -90,7 +216,11 @@ async def ensure_ollama_service_and_model(auto_pull: bool = True) -> dict[str, o
 async def _probe_ollama() -> dict[str, object]:
     """Internal probe of Ollama reachability and available models."""
     try:
-        async with httpx.AsyncClient(base_url=OLLAMA_BASE_URL, timeout=4.0) as client:
+        async with httpx.AsyncClient(
+            base_url=OLLAMA_BASE_URL,
+            timeout=4.0,
+            trust_env=not is_local_ollama_url(OLLAMA_BASE_URL),
+        ) as client:
             version_response = await client.get("/api/version")
             version_response.raise_for_status()
             version_data = version_response.json()
@@ -411,6 +541,7 @@ async def generate_agent_assessment(
             async with httpx.AsyncClient(
                 base_url=OLLAMA_BASE_URL,
                 timeout=httpx.Timeout(180.0, connect=5.0),
+                trust_env=not is_local_ollama_url(OLLAMA_BASE_URL),
             ) as client:
                 response = await client.post("/api/generate", json=request_body)
                 response.raise_for_status()
@@ -426,7 +557,17 @@ async def generate_agent_assessment(
                     )
                 record_current_telemetry(payload)
         except (httpx.HTTPError, ValueError) as exc:
-            raise OllamaUnavailable("The local Ollama server could not complete the request.") from exc
+            if isinstance(exc, httpx.TimeoutException):
+                detail = " (request timed out)"
+            elif isinstance(exc, httpx.ConnectError):
+                detail = " (connection refused — ensure Ollama is running)"
+            elif isinstance(exc, httpx.HTTPStatusError):
+                detail = f" (HTTP {exc.response.status_code})"
+            else:
+                detail = f" ({type(exc).__name__})"
+            raise OllamaUnavailable(
+                f"The local Ollama server could not complete the request{detail}."
+            ) from exc
 
         raw_response = payload.get("response")
         if not isinstance(raw_response, str) or not raw_response.strip():

@@ -49,3 +49,18 @@ export async function verifyCitationsApi(payload: CitationVerifyRequest): Promis
     body: JSON.stringify(payload)
   });
 }
+
+export async function resolveEvidenceBatch(
+  sourceIds: string[],
+): Promise<{ items: Record<string, EvidenceItemOut>; unresolved_ids: string[] }> {
+  return requestJson<{ items: Record<string, EvidenceItemOut>; unresolved_ids: string[] }>(
+    `${API_BASE}/api/evidence/resolve`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ source_ids: sourceIds }),
+    },
+  );
+}

@@ -92,9 +92,12 @@ async def _generate_structured(
         },
     }
     try:
+        from app.services.ollama import local_httpx_kwargs
+
         async with httpx.AsyncClient(
             base_url=OLLAMA_BASE_URL,
             timeout=httpx.Timeout(GENERATION_REQUEST_TIMEOUT_SECONDS, connect=5.0),
+            **local_httpx_kwargs(OLLAMA_BASE_URL, httpx.AsyncClient),
         ) as client:
             response = await client.post("/api/generate", json=request_body)
             response.raise_for_status()

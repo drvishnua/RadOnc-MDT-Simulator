@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   API_BASE,
+  buildSmartScenarioTitle,
   CASE_DRAFT_KEY,
   caseSnapshotToForm,
   emptyForm,
@@ -40,6 +41,7 @@ import {
   buildDefaultAuditFindings,
   exportCaseAsJson,
   exportCaseAsPdf,
+  hydrateArchivedCaseForExport,
   mapBackendAgentsToVmdtConfigs,
   SEED_ARCHIVED_CASES,
   TEAM_DEFINITIONS,
@@ -163,12 +165,36 @@ export function App() {
   const [currentPage, setCurrentPage] = useState<VmdtPageId>("hall");
   const [profileOpen, setProfileOpen] = useState(false);
 
-  const [settings, setSettings] = useState<VmdtSettings>(() =>
-    loadJson<VmdtSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
-  );
-  const [userProfile, setUserProfile] = useState<UserProfile>(() =>
-    loadJson<UserProfile>(PROFILE_KEY, DEFAULT_PROFILE),
-  );
+  const [settings, setSettings] = useState<VmdtSettings>(() => {
+    const loadedSettings = loadJson<VmdtSettings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+    const loadedProfile = loadJson<UserProfile>(PROFILE_KEY, DEFAULT_PROFILE);
+    const defaultInst = DEFAULT_SETTINGS.institutionName;
+    const settingsInst = (loadedSettings.institutionName || "").trim();
+    const profileInst = (loadedProfile.institution || "").trim();
+    if (
+      profileInst &&
+      profileInst !== defaultInst &&
+      (!settingsInst || settingsInst === defaultInst)
+    ) {
+      return { ...loadedSettings, institutionName: profileInst };
+    }
+    return loadedSettings;
+  });
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
+    const loadedProfile = loadJson<UserProfile>(PROFILE_KEY, DEFAULT_PROFILE);
+    const loadedSettings = loadJson<VmdtSettings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+    const defaultInst = DEFAULT_PROFILE.institution;
+    const profileInst = (loadedProfile.institution || "").trim();
+    const settingsInst = (loadedSettings.institutionName || "").trim();
+    if (
+      settingsInst &&
+      settingsInst !== defaultInst &&
+      (!profileInst || profileInst === defaultInst)
+    ) {
+      return { ...loadedProfile, institution: settingsInst };
+    }
+    return loadedProfile;
+  });
   const [archivedCases, setArchivedCases] = useState<ArchivedCase[]>(() =>
     loadJson<ArchivedCase[]>(ARCHIVE_KEY, SEED_ARCHIVED_CASES),
   );
@@ -202,6 +228,8 @@ export function App() {
 
   const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
   const [isScanningAudit, setIsScanningAudit] = useState(false);
+  const [isConvening, setIsConvening] = useState(false);
+  const [conveneError, setConveneError] = useState<string | null>(null);
   const [activeIntakeSession, setActiveIntakeSession] = useState<IntakeSessionState | null>(null);
   const [activePatientId, setActivePatientId] = useState<string | null>(null);
   const [activeCaseVersionId, setActiveCaseVersionId] = useState<string | null>(null);
@@ -210,7 +238,9 @@ export function App() {
   // Page 4 real simulation state
   const [simState, setSimState] = useState<"idle" | "running" | "paused" | "completed" | "stopped">("idle");
   const [simError, setSimError] = useState<string | null>(null);
-  const [activeRound, setActiveRound] = useState<1 | 2 | 3 | 4>(1);
+  const [liveRound, setLiveRound] = useState<1 | 2 | 3 | 4>(1);
+  const [userSelectedRound, setUserSelectedRound] = useState<1 | 2 | 3 | 4 | null>(null);
+  const viewedRound = userSelectedRound ?? liveRound;
   const [completedRounds, setCompletedRounds] = useState<number[]>([]);
   const [preMdtStaging, setPreMdtStaging] = useState<PreMDTStagingAssessment | null>(null);
   const [stagingResolution, setStagingResolution] = useState<StagingUserResolution | null>(null);
@@ -230,6 +260,8 @@ export function App() {
   const activeRunIdRef = useRef<string | null>(loadActiveRunSession()?.runId ?? null);
   const archivedRunIdsRef = useRef<Set<string>>(new Set());
   const lastAutoRoundRef = useRef<number>(1);
+  const syncFormTimerRef = useRef<number | null>(null);
+  const suppressNextSyncFormRef = useRef(false);
   const [activeRunMeta, setActiveRunMeta] = useState<ActiveRunMeta | null>(() =>
     loadActiveRunSession(),
   );
@@ -481,10 +513,11 @@ export function App() {
     (sourceForm: Record<string, string> = form): SyntheticCasePayload => {
       const ageRaw = Number(sourceForm.age_years);
       const rawTitle = (sourceForm.scenario_title || "").trim();
+      const smartTitle = buildSmartScenarioTitle(sourceForm);
       const scenarioTitle =
-        rawTitle.length >= 3
+        rawTitle.length >= 3 && rawTitle !== "Multidisciplinary oncology case"
           ? rawTitle.slice(0, 160)
-          : `${rawTitle ? `${rawTitle} — ` : ""}MDT Educational Oncology Consultation`.slice(0, 160);
+          : (smartTitle || `${rawTitle ? `${rawTitle} — ` : ""}MDT Educational Oncology Consultation`).slice(0, 160);
       const rawSummary = (sourceForm.case_summary || "").trim();
       const fallbackSummary = `${sourceForm.primary_site || "Primary oncology"} case (${scenarioTitle}) submitted for multidisciplinary review.`;
       const caseSummary = rawSummary.length >= 10 ? rawSummary : rawSummary ? `${rawSummary} — ${fallbackSummary}` : fallbackSummary;
@@ -537,19 +570,24 @@ export function App() {
         if (res.ok) {
           const screening = (await res.json()) as IntakeScreening;
           setPreMdtStaging(screening.staging_audit ?? null);
-          const merged = [...localFindings];
-          for (const q of screening.questions || []) {
-            if (!merged.some((m) => m.fieldKey === q.field_id)) {
-              merged.push({
-                id: `screen-${q.domain}-${q.field_id || q.question.slice(0, 12)}`,
-                severity: q.priority === "high" ? "critical" : "recommended",
-                specialty: q.domain.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-                fieldKey: q.field_id || "case_summary",
-                domain: q.domain,
-                title: q.question,
-                description: `Requested by pre-MDT intake screening (${q.domain}) before convening rounds.`,
-                placeholder: `Provide ${q.field_id || q.domain} details...`,
-              });
+          const backendQuestions = screening.questions || [];
+          const merged: AuditFinding[] = [];
+          for (const q of backendQuestions.slice(0, 5)) {
+            merged.push({
+              id: `screen-${q.question_key || `${q.domain}-${q.field_id || "field"}-${merged.length}`}`,
+              severity: q.priority === "high" ? "critical" : "recommended",
+              specialty: q.domain.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+              fieldKey: q.field_id || "case_summary",
+              domain: q.domain,
+              title: q.question,
+              description: `Site-aware pre-MDT audit (${q.domain.replace(/_/g, " ")}).`,
+              placeholder: `Provide ${q.field_id || q.domain} details...`,
+            });
+          }
+          for (const lf of localFindings) {
+            if (merged.length >= 5) break;
+            if (!merged.some((m) => m.fieldKey === lf.fieldKey)) {
+              merged.push(lf);
             }
           }
           setAuditFindings(merged);
@@ -571,16 +609,55 @@ export function App() {
     value: string,
     markNA = false,
   ) => {
+    const matchedFinding = auditFindings.find((f) => f.id === id);
     setAuditFindings((prev) =>
       prev.map((f) =>
         f.id === id ? { ...f, resolvedValue: markNA ? undefined : value, markedNA: markNA } : f,
       ),
     );
     if (!markNA && value) {
-      if (fieldKey === "clinical_t_stage" && /\bT[0-4]/i.test(value)) {
-        const t = value.match(/\b(?:c|p)?(T[0-4][a-c]?)/i)?.[1];
-        const n = value.match(/\b(N[0-3][a-c]?)/i)?.[1];
-        const m = value.match(/\b(M[01xX])/i)?.[1];
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      const isDoiFinding =
+        id.includes("oral_doi") ||
+        (matchedFinding?.title || "").toLowerCase().includes("depth of invasion");
+      const formUpdateVal =
+        isDoiFinding && !/\b(?:doi|depth\s+of\s+invasion)\b/i.test(trimmed)
+          ? /^\d+(?:\.\d+)?\s*(?:mm)?$/i.test(trimmed)
+            ? `DOI: ${trimmed.replace(/\s*mm$/i, "").trim()} mm`
+            : `DOI: ${trimmed}`
+          : trimmed;
+      const aliasMap: Record<string, string> = {
+        personal_history: "social_context",
+        comorbidities: "relevant_comorbidities",
+        staging_imaging: "imaging_summary",
+        clinical_history: "case_summary",
+      };
+      const rawTargetKey = aliasMap[fieldKey] ?? fieldKey;
+      const isNonPathologyFunctional =
+        /\b(?:airway|swallowing|swallow|dysphagia|odynophagia|voice|hoarseness|stridor|tracheostomy|aspiration|dental|diet|feeding|peg|ecog|kps|karnofsky|performance\s+status)\b/i.test(
+          formUpdateVal,
+        ) &&
+        !/\b(?:biopsy|histolog|hpe|scc|squamous|adenocarcinoma|carcinoma|grade|differentiated|doi|depth\s+of\s+invasion|pni|perineural|lvi|lymphovascular|margin|p16|hpv|ebv|er\b|pr\b|her2|ki-67|egfr|alk|ros1|pd-l1|gleason)\b/i.test(
+          formUpdateVal,
+        );
+      const targetKey =
+        rawTargetKey === "pathology_summary" && isNonPathologyFunctional
+          ? "case_summary"
+          : rawTargetKey;
+      const appendKeys = new Set(["pathology_summary", "imaging_summary", "case_summary"]);
+      const listKeys = new Set([
+        "relevant_comorbidities",
+        "relevant_investigations",
+        "prior_treatment",
+        "patient_goals",
+        "social_context",
+      ]);
+
+      if (targetKey === "clinical_t_stage" && /\bT[0-4]/i.test(formUpdateVal)) {
+        const t = formUpdateVal.match(/\b(?:c|p)?(T[0-4][a-c]?)/i)?.[1];
+        const n = formUpdateVal.match(/\b(N[0-3][a-c]?)/i)?.[1];
+        const m = formUpdateVal.match(/\b(M[01xX])/i)?.[1];
         setForm((prev) => ({
           ...prev,
           ...(t ? { clinical_t_stage: t.toUpperCase() } : {}),
@@ -588,7 +665,38 @@ export function App() {
           ...(m ? { clinical_m_stage: m.toUpperCase() } : {}),
         }));
       } else {
-        setForm((prev) => ({ ...prev, [fieldKey]: value }));
+        setForm((prev) => {
+          const existing = (prev[targetKey] || "").trim();
+          let nextVal = formUpdateVal;
+          if (appendKeys.has(targetKey) && existing) {
+            nextVal = existing.toLowerCase().includes(formUpdateVal.toLowerCase())
+              ? existing
+              : `${existing} | ${formUpdateVal}`;
+          } else if (listKeys.has(targetKey) && existing && !/^(?:none|nil|n\/a|na)$/i.test(existing)) {
+            const parts = existing.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+            if (!parts.some((p) => p.toLowerCase() === formUpdateVal.toLowerCase())) {
+              nextVal = [...parts, formUpdateVal].join(", ");
+            } else {
+              nextVal = existing;
+            }
+          }
+          return { ...prev, [targetKey]: nextVal };
+        });
+      }
+
+      if (activeIntakeSession?.session_id && activeIntakeSession.state === "SCREENING") {
+        void fetch(`${API_BASE}/api/intakes/${activeIntakeSession.session_id}/sync-form`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [targetKey]: formUpdateVal }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { session?: IntakeSessionState } | null) => {
+            if (data?.session) {
+              setActiveIntakeSession(data.session);
+            }
+          })
+          .catch(() => {});
       }
     }
   };
@@ -742,7 +850,7 @@ export function App() {
             name: a.displayName,
             specialty: a.specialty,
             position: statusesMap[a.id] === "completed" ? "supports" : "conditional",
-            conclusion: conclusionsMap[a.id] || a.personalitySummary,
+            conclusion: conclusionsMap[a.id] || "",
             status: statusesMap[a.id] || "completed",
             roundOutputs,
           };
@@ -965,11 +1073,11 @@ export function App() {
         }
 
         setCompletedRounds(doneRounds);
+        if (!isTranscriptReadOnly) {
+          setLiveRound(liveRound);
+        }
         if (liveRound !== lastAutoRoundRef.current) {
           lastAutoRoundRef.current = liveRound;
-          if (!isTranscriptReadOnly) {
-            setActiveRound(liveRound);
-          }
         }
         if (!isTranscriptReadOnly) {
           setActiveSpeakerId(currentSpeaker);
@@ -1131,20 +1239,53 @@ export function App() {
     };
   }, [activeRunMeta?.runId, currentPage, mergeBackendPatientsIntoArchive, pollBackendRun]);
 
-  const syncSessionToForm = useCallback((sess: IntakeSessionState) => {
-    setActiveIntakeSession(sess);
-    if (sess.case) {
-      const mapped = caseSnapshotToForm(sess.case);
-      setForm((prev) => ({
-        ...prev,
-        ...Object.fromEntries(
-          Object.entries(mapped).filter(([k, v]) => k !== "patient_name" && Boolean(String(v || "").trim())),
-        ),
-      }));
-    }
-  }, []);
+  const syncSessionToForm = useCallback(
+    (sess: IntakeSessionState, extractedUpdates?: Record<string, unknown>) => {
+      if (syncFormTimerRef.current !== null) {
+        window.clearTimeout(syncFormTimerRef.current);
+        syncFormTimerRef.current = null;
+      }
+      suppressNextSyncFormRef.current = true;
+      setActiveIntakeSession(sess);
+      if (sess.case) {
+        const mapped = caseSnapshotToForm(sess.case);
+        const appendKeys = new Set(["pathology_summary", "imaging_summary", "case_summary"]);
+        const extractedName = String(
+          extractedUpdates?.patient_name ?? sess.extracted_patient_name ?? "",
+        ).trim();
+        setForm((prev) => {
+          const next = { ...prev };
+          if (extractedName && !(prev.patient_name || "").trim()) {
+            next.patient_name = extractedName;
+          }
+          for (const [k, rawV] of Object.entries(mapped)) {
+            if (k === "patient_name") continue;
+            const v = String(rawV || "").trim();
+            if (!v) continue;
+            const prevVal = String(prev[k] || "").trim();
+            if (
+              appendKeys.has(k) &&
+              prevVal &&
+              !v.toLowerCase().includes(prevVal.toLowerCase()) &&
+              !prevVal.toLowerCase().includes(v.toLowerCase())
+            ) {
+              next[k] = k === "case_summary" ? `${prevVal}\n${v}` : `${prevVal} | ${v}`;
+            } else {
+              next[k] = v;
+            }
+          }
+          return next;
+        });
+      }
+    },
+    [],
+  );
 
   const handleStartIntakeSession = async () => {
+    if (syncFormTimerRef.current !== null) {
+      window.clearTimeout(syncFormTimerRef.current);
+      syncFormTimerRef.current = null;
+    }
     setIntakeBusy(true);
     try {
       const payload = buildCasePayload();
@@ -1155,7 +1296,7 @@ export function App() {
       });
       if (res.ok) {
         const sess = (await res.json()) as IntakeSessionState;
-        setActiveIntakeSession(sess);
+        syncSessionToForm(sess);
       }
     } finally {
       setIntakeBusy(false);
@@ -1164,6 +1305,10 @@ export function App() {
 
   const handleSendIntakeReply = async (replyText: string) => {
     if (!activeIntakeSession) return;
+    if (syncFormTimerRef.current !== null) {
+      window.clearTimeout(syncFormTimerRef.current);
+      syncFormTimerRef.current = null;
+    }
     setIntakeBusy(true);
     try {
       const nextQ = activeIntakeSession.screening?.next_question;
@@ -1172,7 +1317,7 @@ export function App() {
         active_domain: nextQ?.domain ?? null,
         active_field_id: nextQ?.field_id ?? null,
       });
-      syncSessionToForm(resp.session);
+      syncSessionToForm(resp.session, resp.extracted_updates);
     } finally {
       setIntakeBusy(false);
     }
@@ -1180,6 +1325,10 @@ export function App() {
 
   const handleDeclineIntakeDomain = async (domain: string) => {
     if (!activeIntakeSession) return;
+    if (syncFormTimerRef.current !== null) {
+      window.clearTimeout(syncFormTimerRef.current);
+      syncFormTimerRef.current = null;
+    }
     setIntakeBusy(true);
     try {
       const res = await fetch(`${API_BASE}/api/intakes/${activeIntakeSession.session_id}/events`, {
@@ -1196,75 +1345,170 @@ export function App() {
     }
   };
 
-  const ensurePreMdtSavedCase = async (): Promise<{ patientId: string; versionId: string }> => {
+  useEffect(() => {
+    if (!activeIntakeSession?.session_id || activeIntakeSession.state !== "SCREENING") {
+      return;
+    }
+    if (suppressNextSyncFormRef.current) {
+      suppressNextSyncFormRef.current = false;
+      return;
+    }
+    const controller = new AbortController();
+    syncFormTimerRef.current = window.setTimeout(async () => {
+      try {
+        const body = {
+          scenario_title: (form.scenario_title || "").trim() || undefined,
+          case_summary: (form.case_summary || "").trim() || undefined,
+          age_years: (form.age_years || "").trim() || undefined,
+          sex_at_birth: (form.sex_at_birth || "").trim() || undefined,
+          primary_site: (form.primary_site || "").trim() || undefined,
+          histology: (form.histology || "").trim() || undefined,
+          clinical_t_stage: (form.clinical_t_stage || "").trim() || undefined,
+          clinical_n_stage: (form.clinical_n_stage || "").trim() || undefined,
+          clinical_m_stage: (form.clinical_m_stage || "").trim() || undefined,
+          stage_group: (form.stage_group || "").trim() || undefined,
+          performance_status: (form.performance_status || "").trim() || undefined,
+          relevant_comorbidities: (form.relevant_comorbidities || "").trim() || undefined,
+          prior_treatment: (form.prior_treatment || "").trim() || undefined,
+          patient_goals: (form.patient_goals || "").trim() || undefined,
+          social_context: (form.social_context || "").trim() || undefined,
+          imaging_summary: (form.imaging_summary || "").trim() || undefined,
+          pathology_summary: (form.pathology_summary || "").trim() || undefined,
+        };
+        const res = await fetch(
+          `${API_BASE}/api/intakes/${activeIntakeSession.session_id}/sync-form`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify(body),
+          },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          session?: IntakeSessionState;
+          applied_fields?: string[];
+        };
+        if (data.session && data.applied_fields && data.applied_fields.length > 0) {
+          setActiveIntakeSession(data.session);
+        }
+      } catch {
+        // ignore abort or transient network errors
+      }
+    }, 400);
+    return () => {
+      controller.abort();
+      if (syncFormTimerRef.current !== null) {
+        window.clearTimeout(syncFormTimerRef.current);
+        syncFormTimerRef.current = null;
+      }
+    };
+  }, [
+    activeIntakeSession?.session_id,
+    activeIntakeSession?.state,
+    form.scenario_title,
+    form.case_summary,
+    form.age_years,
+    form.sex_at_birth,
+    form.primary_site,
+    form.histology,
+    form.clinical_t_stage,
+    form.clinical_n_stage,
+    form.clinical_m_stage,
+    form.stage_group,
+    form.performance_status,
+    form.relevant_comorbidities,
+    form.prior_treatment,
+    form.patient_goals,
+    form.social_context,
+    form.imaging_summary,
+    form.pathology_summary,
+  ]);
+
+  const ensurePreMdtSavedCase = async (
+    forceFreshIntake = false,
+  ): Promise<{ patientId: string; versionId: string }> => {
     const payload = buildCasePayload();
     const rawName = (form.patient_name || "").trim();
     const patientName =
       rawName.length >= 2 ? rawName : payload.scenario_title.slice(0, 80) || "Synthetic Patient";
 
-    let patientId = activePatientId;
-    let versionId = activeCaseVersionId;
-
-    if (patientId) {
-      const verRes = await fetch(`${API_BASE}/api/patients/${patientId}/versions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patient_name: patientName, case: payload }),
-      });
-      if (verRes.ok) {
-        const verDetail = (await verRes.json()) as PatientDetail;
-        versionId = verDetail.versions?.[0]?.case_version_id ?? versionId;
-        setActiveCaseVersionId(versionId ?? null);
-      } else {
-        patientId = null;
-      }
+    if (!forceFreshIntake && activePatientId && activeCaseVersionId) {
+      return { patientId: activePatientId, versionId: activeCaseVersionId };
     }
 
+    let sessionId =
+      activeIntakeSession && activeIntakeSession.state === "SCREENING"
+        ? activeIntakeSession.session_id
+        : null;
+    if (sessionId) {
+      const syncRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/sync-form`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!syncRes.ok) {
+        sessionId = null;
+      }
+    }
+    if (!sessionId) {
+      const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case: payload }),
+      });
+      if (!intakeRes.ok) {
+        throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
+      }
+      const intakeData = (await intakeRes.json()) as { session_id: string };
+      sessionId = intakeData.session_id;
+    }
+
+    const acceptRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/accept`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmed: true }),
+    });
+    if (!acceptRes.ok) {
+      throw new Error(await readApiError(acceptRes, "Failed to accept pre-MDT intake."));
+    }
+
+    const promoteRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/promote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        patient_name: patientName,
+        ...(activePatientId ? { existing_patient_id: activePatientId } : {}),
+      }),
+    });
+    setActiveIntakeSession(null);
+    if (!promoteRes.ok) {
+      throw new Error(await readApiError(promoteRes, "Failed to promote case to patient version."));
+    }
+    const patientDetail = (await promoteRes.json()) as PatientDetail & {
+      versions?: Array<{ case_version_id: string; intake_session_id?: string | null }>;
+    };
+    const patientId = patientDetail.patient_id;
+    const versions = patientDetail.versions ?? [];
+    const matchedVersion =
+      versions.find((v) => v.intake_session_id === sessionId) ??
+      versions[0] ??
+      versions[versions.length - 1];
+    const versionId = matchedVersion?.case_version_id ?? null;
     if (!patientId || !versionId) {
-      let sessionId =
-        activeIntakeSession && activeIntakeSession.state === "SCREENING"
-          ? activeIntakeSession.session_id
-          : null;
-      if (!sessionId) {
-        const intakeRes = await fetch(`${API_BASE}/api/intakes`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ case: payload }),
-        });
-        if (!intakeRes.ok) {
-          throw new Error(await readApiError(intakeRes, "Failed to create pre-MDT intake session."));
-        }
-        const intakeData = (await intakeRes.json()) as { session_id: string };
-        sessionId = intakeData.session_id;
-      }
-
-      const acceptRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/accept`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmed: true }),
-      });
-      if (!acceptRes.ok) {
-        throw new Error(await readApiError(acceptRes, "Failed to accept pre-MDT intake."));
-      }
-
-      const promoteRes = await fetch(`${API_BASE}/api/intakes/${sessionId}/promote`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ patient_name: patientName }),
-      });
-      setActiveIntakeSession(null);
-      if (!promoteRes.ok) {
-        throw new Error(await readApiError(promoteRes, "Failed to promote case to patient version."));
-      }
-      const patientDetail = (await promoteRes.json()) as PatientDetail;
-      patientId = patientDetail.patient_id;
-      versionId = patientDetail.versions?.[0]?.case_version_id ?? null;
-      if (!patientId || !versionId) {
-        throw new Error("Promoted patient record did not return a case_version_id.");
-      }
-      setActivePatientId(patientId);
-      setActiveCaseVersionId(versionId);
+      throw new Error("Promoted patient record did not return a case_version_id.");
     }
+    setActivePatientId(patientId);
+    setActiveCaseVersionId(versionId);
+
+    void fetch(`${API_BASE}/api/patients`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { patients?: BackendPatientSummary[] } | null) => {
+        if (data?.patients) {
+          mergeBackendPatientsIntoArchive(data.patients);
+        }
+      })
+      .catch(() => {});
 
     const preRecord: ArchivedCase = {
       id: `pre-${patientId}`,
@@ -1315,7 +1559,8 @@ export function App() {
     setRoundSeatRedFlags({});
     setCompletedRounds([]);
     lastAutoRoundRef.current = 1;
-    setActiveRound(1);
+    setLiveRound(1);
+    setUserSelectedRound(null);
     setPreMdtStaging(null);
     setSimState("running");
 
@@ -1411,7 +1656,8 @@ export function App() {
     activeRunIdRef.current = null;
     setActiveRunMeta(null);
     setSimState("idle");
-    setActiveRound(1);
+    setLiveRound(1);
+    setUserSelectedRound(null);
     setCompletedRounds([]);
     setRoundSeatStatuses({});
     setRoundSeatConclusions({});
@@ -1433,7 +1679,7 @@ export function App() {
   const handleRunFirst = async (agentId: string) => {
     const runId = activeRunIdRef.current;
     if (!runId) return;
-    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${activeRound}/agents/${agentId}/prioritize`, {
+    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${liveRound}/agents/${agentId}/prioritize`, {
       method: "POST",
     }).catch(() => {});
   };
@@ -1443,9 +1689,9 @@ export function App() {
     if (!runId) return;
     setRoundSeatStatuses((prev) => ({
       ...prev,
-      [activeRound]: { ...(prev[activeRound] || {}), [agentId]: "queued" },
+      [liveRound]: { ...(prev[liveRound] || {}), [agentId]: "queued" },
     }));
-    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${activeRound}/agents/${agentId}/run`, {
+    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${liveRound}/agents/${agentId}/run`, {
       method: "POST",
     }).catch(() => {});
   };
@@ -1455,9 +1701,9 @@ export function App() {
     if (!runId) return;
     setRoundSeatStatuses((prev) => ({
       ...prev,
-      [activeRound]: { ...(prev[activeRound] || {}), [agentId]: "paused" },
+      [liveRound]: { ...(prev[liveRound] || {}), [agentId]: "paused" },
     }));
-    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${activeRound}/agents/${agentId}/stop`, {
+    await fetch(`${API_BASE}/api/runs/${runId}/rounds/${liveRound}/agents/${agentId}/stop`, {
       method: "POST",
     }).catch(() => {});
   };
@@ -1533,18 +1779,6 @@ export function App() {
     );
   };
 
-  const profileStats = useMemo(() => {
-    const convened = archivedCases.length;
-    const completedList = archivedCases.filter((c) => c.status === "Completed");
-    const avgConsensus =
-      completedList.length > 0
-        ? Math.round(
-            completedList.reduce((acc, c) => acc + c.consensusPercent, 0) / completedList.length,
-          )
-        : 0;
-    return { convened, completed: completedList.length, avgConsensus };
-  }, [archivedCases]);
-
   const handleExportAllCasesJson = () => {
     const blob = new Blob([JSON.stringify(archivedCases, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1555,11 +1789,18 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
-  const currentSeatStatuses = roundSeatStatuses[activeRound] ?? roundSeatStatuses[1] ?? {};
-  const currentSeatConclusions =
-    roundSeatConclusions[activeRound] ?? roundSeatConclusions[1] ?? {};
-  const currentSeatArguments = roundSeatArguments[activeRound] ?? roundSeatArguments[1] ?? {};
-  const currentSeatRedFlags = roundSeatRedFlags[activeRound] ?? roundSeatRedFlags[1] ?? {};
+  const currentSeatStatuses = roundSeatStatuses[viewedRound] ?? {};
+  const currentSeatConclusions = roundSeatConclusions[viewedRound] ?? {};
+  const currentSeatArguments = roundSeatArguments[viewedRound] ?? {};
+  const currentSeatRedFlags = roundSeatRedFlags[viewedRound] ?? {};
+  const maxReachedRound =
+    isTranscriptReadOnly || simState === "completed"
+      ? settings.rounds
+      : Math.min(settings.rounds, Math.max(liveRound, ...completedRounds, 1));
+  const isViewingHistoricalRound =
+    viewedRound < liveRound &&
+    !isTranscriptReadOnly &&
+    (simState === "running" || simState === "paused");
   const allRedFlags = useMemo(() => {
     const list: Array<{ agentId: string; roundNumber: number; reason: string; stanceStatus?: string }> = [];
     for (const rNum of [1, 2, 3, 4]) {
@@ -1583,7 +1824,8 @@ export function App() {
       activeRunIdRef.current = activeRunMeta.runId;
       setIsTranscriptReadOnly(false);
       setSimState(activeRunMeta.status);
-      setActiveRound(activeRunMeta.activeRound);
+      setLiveRound(activeRunMeta.activeRound);
+      setUserSelectedRound(null);
       void pollBackendRun(activeRunMeta.runId);
     }
     setCurrentPage("simulation");
@@ -1677,8 +1919,21 @@ export function App() {
     return Array.from(byKey.values());
   }, [activeRunMeta, agents, archivedCases, roundSeatConclusions, roundSeatStatuses]);
 
+  const profileStats = useMemo(() => {
+    const convenedList = unifiedPastCases.filter((c) => c.status !== "Pre-MDT Saved");
+    const completedList = convenedList.filter((c) => c.status === "Completed");
+    const numericConsensus = completedList
+      .map((c) => c.consensusPercent)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+    const avgConsensus =
+      completedList.length > 0 && numericConsensus.length > 0
+        ? Math.round(numericConsensus.reduce((acc, v) => acc + v, 0) / numericConsensus.length)
+        : null;
+    return { convened: convenedList.length, completed: completedList.length, avgConsensus };
+  }, [unifiedPastCases]);
+
   const hasLiveActiveRun = Boolean(activeRunMeta) || simState === "running" || simState === "paused";
-  const liveBannerRound = activeRunMeta?.activeRound ?? activeRound;
+  const liveBannerRound = activeRunMeta?.activeRound ?? liveRound;
   const liveBannerPaused = activeRunMeta ? activeRunMeta.status === "paused" : simState === "paused";
 
   return (
@@ -1743,8 +1998,9 @@ export function App() {
                 }}
                 onBackToHall={() => setCurrentPage("hall")}
                 onProceedToAudit={() => {
+                  setConveneError(null);
                   setCurrentPage("audit");
-                  void ensurePreMdtSavedCase().catch(() => {});
+                  void ensurePreMdtSavedCase(true).catch(() => {});
                   void runCaseAudit();
                 }}
               />
@@ -1755,6 +2011,8 @@ export function App() {
                 findings={auditFindings}
                 preMdtStaging={preMdtStaging}
                 isScanning={isScanningAudit}
+                isConvening={isConvening}
+                conveneError={conveneError}
                 onBackToIntake={() => setCurrentPage("intake")}
                 onReAudit={() => void runCaseAudit()}
                 onResolveFinding={handleResolveFinding}
@@ -1804,10 +2062,23 @@ export function App() {
                   );
                 }}
                 onConveneBoard={() => {
-                  setIsTranscriptReadOnly(false);
-                  setSimError(null);
-                  setSimState("idle");
-                  setCurrentPage("simulation");
+                  void (async () => {
+                    setIsConvening(true);
+                    setConveneError(null);
+                    try {
+                      await ensurePreMdtSavedCase(true);
+                      setIsTranscriptReadOnly(false);
+                      setSimError(null);
+                      setSimState("idle");
+                      setCurrentPage("simulation");
+                    } catch (err) {
+                      setConveneError(
+                        err instanceof Error ? err.message : "Failed to accept and promote intake.",
+                      );
+                    } finally {
+                      setIsConvening(false);
+                    }
+                  })();
                 }}
               />
             )}
@@ -1817,7 +2088,11 @@ export function App() {
                 agents={agents}
                 cameraPanMode={settings.cameraPanMode ?? "auto"}
                 simState={simState}
-                activeRound={activeRound}
+                activeRound={viewedRound}
+                liveRound={liveRound}
+                maxReachedRound={maxReachedRound}
+                isViewingHistoricalRound={isViewingHistoricalRound}
+                onJumpToLive={() => setUserSelectedRound(null)}
                 maxRounds={settings.rounds}
                 completedRounds={completedRounds}
                 preMdtStaging={preMdtStaging}
@@ -1831,7 +2106,11 @@ export function App() {
                 selectedAgentId={selectedSimAgentId}
                 isReadOnly={isTranscriptReadOnly}
                 onSelectAgent={setSelectedSimAgentId}
-                onSelectRound={(r) => setActiveRound(r)}
+                onSelectRound={(r) => {
+                  if (r <= maxReachedRound) {
+                    setUserSelectedRound(r === liveRound ? null : r);
+                  }
+                }}
                 onStart={() => void handleStartSimulation()}
                 onPauseToggle={() => void handlePauseToggle()}
                 onRestart={() => void handleRestartSimulation()}
@@ -1850,23 +2129,31 @@ export function App() {
               <Page5Decision
                 caseRecord={activeDecisionCase}
                 onBackToSimulation={() => setCurrentPage("simulation")}
-                onExportPdf={() =>
-                  exportCaseAsPdf(
-                    activeDecisionCase,
-                    settings.institutionName,
-                    settings.pdfBranding,
-                    "summary",
-                  )
-                }
-                onExportCompletePdf={() =>
-                  exportCaseAsPdf(
-                    activeDecisionCase,
-                    settings.institutionName,
-                    settings.pdfBranding,
-                    "complete",
-                  )
-                }
-                onExportJson={() => exportCaseAsJson(activeDecisionCase)}
+                onExportPdf={() => {
+                  void hydrateArchivedCaseForExport(activeDecisionCase, API_BASE).then((hydrated) =>
+                    exportCaseAsPdf(
+                      hydrated,
+                      settings.institutionName,
+                      settings.pdfBranding,
+                      "summary",
+                    ),
+                  );
+                }}
+                onExportCompletePdf={() => {
+                  void hydrateArchivedCaseForExport(activeDecisionCase, API_BASE).then((hydrated) =>
+                    exportCaseAsPdf(
+                      hydrated,
+                      settings.institutionName,
+                      settings.pdfBranding,
+                      "complete",
+                    ),
+                  );
+                }}
+                onExportJson={() => {
+                  void hydrateArchivedCaseForExport(activeDecisionCase, API_BASE).then((hydrated) =>
+                    exportCaseAsJson(hydrated),
+                  );
+                }}
                 onExploreEvidenceGrid={() => setCurrentPage("evidence")}
                 onStartNewCase={() => {
                   setActiveIntakeSession(null);
@@ -1897,7 +2184,8 @@ export function App() {
                   setRoundSeatConclusions({ 1: concMap, 2: concMap, 3: concMap, 4: concMap });
                   setRoundSeatArguments({ 1: concMap, 2: concMap, 3: concMap, 4: concMap });
                   setCompletedRounds([1, 2, 3, 4]);
-                  setActiveRound(4);
+                  setLiveRound(4);
+                  setUserSelectedRound(null);
                   setSimState("completed");
                   setIsTranscriptReadOnly(true);
                   setActiveDecisionCase(c);
@@ -1907,27 +2195,75 @@ export function App() {
                   setActiveIntakeSession(null);
                   setActivePatientId(null);
                   setActiveCaseVersionId(null);
-                  setForm(caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload));
+                  const hydrated = caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload);
+                  if (c.patientName && !/^unknown\b/i.test(c.patientName.trim())) {
+                    hydrated.patient_name = c.patientName.trim();
+                  }
+                  setForm(hydrated);
                   setCurrentPage("intake");
                 }}
                 onResumePreMdt={(c) => {
                   setActiveIntakeSession(null);
                   setActivePatientId(c.patientId ?? null);
                   setActiveCaseVersionId(c.caseVersionId ?? null);
-                  setForm(caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload));
+                  const hydrated = caseSnapshotToForm(c.caseSnapshot as unknown as SyntheticCasePayload);
+                  if (c.patientName && !/^unknown\b/i.test(c.patientName.trim())) {
+                    hydrated.patient_name = c.patientName.trim();
+                  }
+                  setForm(hydrated);
                   setCurrentPage("audit");
                   void runCaseAudit();
                 }}
-                onExportPdf={(c) =>
-                  exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding, "summary")
-                }
-                onExportCompletePdf={(c) =>
-                  exportCaseAsPdf(c, settings.institutionName, settings.pdfBranding, "complete")
-                }
-                onExportJson={(c) => exportCaseAsJson(c)}
-                onDeleteCase={(id) =>
-                  setArchivedCases((prev) => prev.filter((item) => item.id !== id))
-                }
+                onExportPdf={(c) => {
+                  void hydrateArchivedCaseForExport(c, API_BASE).then((hydrated) =>
+                    exportCaseAsPdf(hydrated, settings.institutionName, settings.pdfBranding, "summary"),
+                  );
+                }}
+                onExportCompletePdf={(c) => {
+                  void hydrateArchivedCaseForExport(c, API_BASE).then((hydrated) =>
+                    exportCaseAsPdf(hydrated, settings.institutionName, settings.pdfBranding, "complete"),
+                  );
+                }}
+                onExportJson={(c) => {
+                  void hydrateArchivedCaseForExport(c, API_BASE).then((hydrated) =>
+                    exportCaseAsJson(hydrated),
+                  );
+                }}
+                onDeleteCase={(id) => {
+                  void (async () => {
+                    const target = archivedCases.find((item) => item.id === id);
+                    if (target?.patientId) {
+                      const res = await fetch(`${API_BASE}/api/patients/${target.patientId}`, {
+                        method: "DELETE",
+                      });
+                      if (!res.ok && res.status !== 404) {
+                        const msg = await readApiError(res, "Failed to delete case.");
+                        throw new Error(msg);
+                      }
+                    }
+                    setArchivedCases((prev) => prev.filter((item) => item.id !== id));
+                    if (target?.patientId && target.patientId === activePatientId) {
+                      setActivePatientId(null);
+                      setActiveCaseVersionId(null);
+                      setActiveIntakeSession(null);
+                    }
+                  })();
+                }}
+                onDeleteAllCases={async () => {
+                  const res = await fetch(`${API_BASE}/api/patients`, {
+                    method: "DELETE",
+                  });
+                  if (!res.ok) {
+                    const msg = await readApiError(res, "Stop the active MDT run before deleting all cases.");
+                    throw new Error(msg);
+                  }
+                  activeRunIdRef.current = null;
+                  setActiveRunMeta(null);
+                  setArchivedCases([]);
+                  setActivePatientId(null);
+                  setActiveCaseVersionId(null);
+                  setActiveIntakeSession(null);
+                }}
               />
             )}
 
@@ -1952,14 +2288,40 @@ export function App() {
                 availableModels={availableModels}
                 onUpdateSettings={(patch) => {
                   setSettings((prev) => ({ ...prev, ...patch }));
+                  if (typeof patch.institutionName === "string") {
+                    setUserProfile((prev) =>
+                      prev.institution === patch.institutionName
+                        ? prev
+                        : { ...prev, institution: patch.institutionName! },
+                    );
+                  }
                   if (patch.defaultTheme) {
                     setThemeMode(patch.defaultTheme);
                   }
                 }}
                 onExportAllCases={handleExportAllCasesJson}
-                onClearAllCases={() => setArchivedCases([])}
+                onClearAllCases={() => {
+                  void (async () => {
+                    const res = await fetch(`${API_BASE}/api/patients`, {
+                      method: "DELETE",
+                    });
+                    if (!res.ok) {
+                      return;
+                    }
+                    activeRunIdRef.current = null;
+                    setActiveRunMeta(null);
+                    setArchivedCases([]);
+                    setActivePatientId(null);
+                    setActiveCaseVersionId(null);
+                    setActiveIntakeSession(null);
+                  })();
+                }}
                 onResetAllSettings={() => {
                   setSettings(DEFAULT_SETTINGS);
+                  setUserProfile((prev) => ({
+                    ...prev,
+                    institution: DEFAULT_SETTINGS.institutionName,
+                  }));
                   setThemeMode(DEFAULT_SETTINGS.defaultTheme);
                 }}
                 onBackToHall={() => setCurrentPage("hall")}
@@ -1973,12 +2335,27 @@ export function App() {
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
         profile={userProfile}
-        onSaveProfile={(next) => setUserProfile(next)}
+        onSaveProfile={(next) => {
+          setUserProfile(next);
+          if (typeof next.institution === "string") {
+            setSettings((prev) =>
+              prev.institutionName === next.institution
+                ? prev
+                : { ...prev, institutionName: next.institution },
+            );
+          }
+        }}
         stats={profileStats}
         resolvedTheme={resolvedTheme}
         onToggleTheme={toggleTheme}
         onOpenSettings={() => setCurrentPage("settings")}
-        onSignOutReset={() => setUserProfile(DEFAULT_PROFILE)}
+        onSignOutReset={() => {
+          setUserProfile(DEFAULT_PROFILE);
+          setSettings((prev) => ({
+            ...prev,
+            institutionName: DEFAULT_PROFILE.institution,
+          }));
+        }}
       />
     </div>
   );

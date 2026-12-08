@@ -33,7 +33,7 @@ export const Page1Hall: React.FC<Page1HallProps> = ({
       </div>
 
       {/* Upper-Center Hero Typography & Podium CTA Floating Over 3D Stage */}
-      <div className="pointer-events-none relative z-10 flex h-[37%] min-h-[205px] w-full shrink-0 flex-col items-center justify-center px-6 pt-2">
+      <div className="pointer-events-none relative z-10 flex h-[31%] min-h-[168px] w-full shrink-0 flex-col items-center justify-center px-4 pt-1 sm:h-[34%] sm:px-6">
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}

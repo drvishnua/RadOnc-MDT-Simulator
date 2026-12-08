@@ -13,7 +13,7 @@ from app.services import run_store
 from app.services.execution_lock import MODEL_EXECUTION_LOCK
 from app.services.gpu_telemetry import generation_telemetry_ctx
 from app.services.mdt_rounds import _run_post_round_quality_gates
-from app.services.ollama import AgentGenerationError, OllamaUnavailable, generate_agent_assessment
+from app.services.ollama import AgentGenerationError, OllamaUnavailable, ensure_ollama_running, generate_agent_assessment
 
 logger = logging.getLogger("radonc.batch")
 _batch_lock = MODEL_EXECUTION_LOCK
@@ -74,6 +74,13 @@ async def run_independent_assessments(
             run_store.save_pre_mdt_staging(run_id, pre_staging.model_dump(mode="json"))
             if not controller.is_simulation_paused(run_id):
                 run_store.mark_run_running(run_id)
+            try:
+                from app.services.llm.settings_store import resolve_tier_route
+
+                if str(resolve_tier_route("mdt_panelists").get("provider") or "ollama").strip().lower() == "ollama":
+                    await asyncio.to_thread(ensure_ollama_running)
+            except Exception as exc:
+                logger.warning("Pre-flight Ollama check warning for run %s: %s", run_id, exc)
             existing = {
                 item["agent_id"]: item["status"]
                 for item in run_store.list_results(run_id)
