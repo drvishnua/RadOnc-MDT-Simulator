@@ -11,14 +11,28 @@ from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL
 from app.schemas import SyntheticCase
 from app.services.intake.phi_guard import detect_phi
 from app.services.intake.safety_flags import detect_safety_flags
-from app.services.staging.clinical_normalizer import normalize_clinical_text
+from app.services.staging.clinical_normalizer import is_explicitly_answered_none, normalize_clinical_text
 
 _AGE_RE = re.compile(
     r"\b(\d{1,3})\s{0,2}(?:-|\s)?(?:year|yr)s?[ -]old\b|\b(\d{1,2})\s*/?\s*(?:M|F)\b",
     re.IGNORECASE,
 )
-_ECOG_RE = re.compile(r"\becog\s{0,2}(?:ps|performance\s{1,2}status)?\s{0,2}[:=]?\s{0,2}([0-4])\b", re.IGNORECASE)
-_KPS_RE = re.compile(r"\b(?:karnofsky\s{1,2}performance\s{1,2}status|karnofsky|kps)\s{0,2}[:=]?\s{0,2}(100|[1-9]0)\b", re.IGNORECASE)
+_LEADING_NAME_RE = re.compile(
+    r"^\s*([A-Za-z][A-Za-z .]{1,28}?)\s*,\s*\d{1,3}\s*(?:/\s*[MFmf]|[MFmf]|-?\s*(?:year|yr)s?\b)",
+    re.IGNORECASE,
+)
+_ECOG_RE = re.compile(
+    r"\b(?:ecog(?:\s{0,2}(?:ps|performance\s{1,2}status))?|ps)\s{0,2}[-:=]?\s{0,2}([0-4])\b",
+    re.IGNORECASE,
+)
+_KPS_RE = re.compile(
+    r"\b(?:karnofsky\s{1,2}performance\s{1,2}status|karnofsky|kps)\s{0,2}[-:=]?\s{0,2}(100|[1-9]0)\b",
+    re.IGNORECASE,
+)
+_TNM_FULL_RE = re.compile(
+    r"\b(yc|yp|c|p|r|a)?t([0-4][a-c]?|is|x)\s{0,3}(yc|yp|c|p|r|a)?n([0-3][a-c]?|x)\s{0,3}(yc|yp|c|p|r|a)?m([01][a-c]?|x)\b",
+    re.IGNORECASE,
+)
 _ALLERGY_NEG_RE = re.compile(
     r"\b(?:nkda|no\s+known\s+(?:drug\s+)?allergies|no\s+drug\s+allergies)\b",
     re.IGNORECASE,
@@ -55,6 +69,15 @@ _SITE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("oral cavity", "Oral Cavity"),
     ("oral tongue", "Oral Cavity (Tongue)"),
     ("tongue", "Oral Cavity (Tongue)"),
+    ("ca glottis", "Larynx (Glottis)"),
+    ("glottis", "Larynx (Glottis)"),
+    ("glottic", "Larynx (Glottis)"),
+    ("vocal cords", "Larynx (Glottis)"),
+    ("vocal cord", "Larynx (Glottis)"),
+    ("supraglottis", "Larynx (Supraglottis)"),
+    ("supraglottic", "Larynx (Supraglottis)"),
+    ("subglottis", "Larynx (Subglottis)"),
+    ("subglottic", "Larynx (Subglottis)"),
     ("larynx", "Larynx"),
     ("esophagus", "Esophagus"),
     ("esophageal", "Esophagus"),
@@ -82,18 +105,20 @@ _NEG_CLAUSE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_HISTOLOGY_PATTERNS: tuple[str, ...] = (
-    "invasive ductal carcinoma",
-    "invasive lobular carcinoma",
-    "squamous cell carcinoma",
-    "adenocarcinoma",
-    "glioblastoma",
-    "small cell carcinoma",
-    "urothelial carcinoma",
-    "clear cell renal cell carcinoma",
-    "merkel cell carcinoma",
-    "thymic carcinoma",
-    "pleural mesothelioma",
+_HISTOLOGY_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\b(?:invasive\s+ductal\s+carcinoma|idc)\b", "Invasive ductal carcinoma (IDC)"),
+    (r"\b(?:invasive\s+lobular\s+carcinoma|ilc)\b", "Invasive lobular carcinoma (ILC)"),
+    (r"\b(?:squamous\s+cell\s+carcinoma|scc|sqcc)\b", "Squamous cell carcinoma"),
+    (r"\b(?:adenocarcinoma|adenoca|adeno|aca)\b", "Adenocarcinoma"),
+    (r"\b(?:small\s+cell\s+carcinoma|sclc)\b", "Small cell carcinoma"),
+    (r"\b(?:urothelial\s+carcinoma|ucc|tcc)\b", "Urothelial carcinoma"),
+    (r"\b(?:glioblastoma(?:\s*\(idh-wildtype\))?|gbm)\b", "Glioblastoma (IDH-wildtype)"),
+    (r"\b(?:lymphoma\s*\(dlbcl\s*/\s*hodgkin\)|dlbcl|hodgkin(?:'s)?\s+lymphoma)\b", "Lymphoma (DLBCL / Hodgkin)"),
+    (r"\b(?:neuroendocrine\s+tumor|net)\b", "Neuroendocrine tumor"),
+    (r"\bclear\s+cell\s+renal\s+cell\s+carcinoma\b", "Clear cell renal cell carcinoma"),
+    (r"\bmerkel\s+cell\s+carcinoma\b", "Merkel cell carcinoma"),
+    (r"\bthymic\s+carcinoma\b", "Thymic carcinoma"),
+    (r"\bpleural\s+mesothelioma\b", "Pleural mesothelioma"),
 )
 
 _COMORBIDITY_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -103,6 +128,28 @@ _COMORBIDITY_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\b(?:chronic\s+kidney\s+disease|ckd)\b", "Chronic kidney disease"),
     (r"\b(?:copd|chronic\s+obstructive\s+pulmonary\s+disease)\b", "COPD"),
     (r"\bhypothyroid(?:ism)?\b", "Hypothyroidism"),
+)
+
+_CANONICAL_COMORBIDITY_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\b(?:type\s{1,2}2\s+diabetes(?:\s+mellitus)?|t2dm|diabetes\s+mellitus|dm)\b", "T2DM"),
+    (r"\b(?:hypertension|htn|shtn)\b", "Hypertension"),
+    (r"\b(?:coronary\s+artery\s+disease|ischemic\s+heart\s+disease|cad|ihd)\b", "CAD / IHD"),
+    (r"\b(?:cied|pacemaker|icd)\b", "CIED / Pacemaker / ICD"),
+    (r"\b(?:copd|chronic\s+obstructive\s+pulmonary\s+disease|asthma)\b", "COPD / Asthma"),
+    (r"\b(?:chronic\s+kidney\s+disease|ckd|renal\s+impairment)\b", "CKD / Renal Impairment"),
+    (r"\b(?:chronic\s+liver\s+disease|cld|cirrhosis)\b", "CLD / Cirrhosis"),
+    (r"\bhypothyroid(?:ism)?\b", "Hypothyroidism"),
+    (r"\b(?:immunocompromised|hiv)\b", "Immunocompromised / HIV"),
+    (r"\banticoagulat(?:ion|ed)\b", "Anticoagulation"),
+)
+
+_HABIT_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\b(?:smoker|smoking|cigarettes?|beedi|bidi|pack[\s-]?years?)\b", "Tobacco Smoking (Cigarettes / Beedi)"),
+    (
+        r"\b(?:gutkha|gutka|pan\s+masala|paan|betel(?:\s+quid)?|khaini|smokeless\s+tobacco|chewing\s+tobacco)\b",
+        "Smokeless Tobacco / Gutkha / Betel Quid",
+    ),
+    (r"\b(?:alcoholic|alcohol(?:\s+use|\s+abuse|\s+intake)?|ethanol|drinker)\b", "Alcohol Use"),
 )
 
 _MED_KEYWORDS: tuple[str, ...] = (
@@ -184,7 +231,12 @@ def _extract_llm_missing_fields(raw_text: str, missing_fields: list[str]) -> dic
             )
             parsed = model_obj.model_dump()
         else:
-            with httpx.Client(timeout=12.0) as client:
+            from app.services.ollama import is_local_ollama_url
+
+            with httpx.Client(
+                timeout=12.0,
+                trust_env=not is_local_ollama_url(OLLAMA_BASE_URL),
+            ) as client:
                 resp = client.post(
                     f"{OLLAMA_BASE_URL}/api/chat",
                     json={
@@ -223,6 +275,18 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
     extracted: dict[str, Any] = {}
     field_states: dict[str, str] = {}
 
+    # 0. Leading patient name/alias before ", <age>/<sex>"
+    m_name = _LEADING_NAME_RE.match(normalized_text)
+    if m_name:
+        candidate = m_name.group(1).strip().strip(".")
+        if candidate and candidate.lower() not in {"patient", "case", "male", "female", "mr", "mrs", "ms", "dr"}:
+            extracted["patient_name"] = candidate.title() if candidate.islower() else candidate
+            field_states["patient_name"] = "present"
+        else:
+            field_states["patient_name"] = "not_reported"
+    else:
+        field_states["patient_name"] = "not_reported"
+
     # 1. Age
     m_age = _AGE_RE.search(normalized_text)
     if m_age:
@@ -256,12 +320,12 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
                 return canonical
         return None
 
-    raw_clauses = [c.strip() for c in re.split(r"(?<!\d)\.(?!\d)|[;\n]+", normalized_text) if c.strip()]
+    raw_clauses = [c.strip() for c in re.split(r"\.(?!\d)|[;\n]+", normalized_text) if c.strip()]
     primary_clauses = [
         c
         for c in raw_clauses
         if re.search(
-            r"\b(?:biopsy|histopathological|hpe|primary|ulceroproliferative|mass|lesion|growth|tumor|carcinoma|adenocarcinoma|squamous)\b",
+            r"\b(?:ca|biopsy|histopathological|hpe|primary|ulceroproliferative|mass|lesion|growth|tumor|carcinoma|adenocarcinoma|squamous)\b",
             c,
             re.IGNORECASE,
         )
@@ -276,12 +340,32 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         field_states["primary_site"] = "not_reported"
 
     # 4. Histology
-    hist_found = next((h.title() for h in _HISTOLOGY_PATTERNS if h in low), None)
+    hist_found = next(
+        (label for pat, label in _HISTOLOGY_PATTERNS if re.search(pat, normalized_text, re.IGNORECASE)),
+        None,
+    )
     if hist_found:
         extracted["histology"] = hist_found
         field_states["histology"] = "present"
     else:
         field_states["histology"] = "not_reported"
+
+    # 4b. TNM Stage tokens (spaced or concatenated)
+    m_tnm = _TNM_FULL_RE.search(normalized_text)
+    if m_tnm:
+        t_pref = (m_tnm.group(1) or "c").lower()
+        n_pref = (m_tnm.group(3) or t_pref).lower()
+        m_pref = (m_tnm.group(5) or t_pref).lower()
+        extracted["clinical_t_stage"] = f"{t_pref}T{m_tnm.group(2).lower()}"
+        extracted["clinical_n_stage"] = f"{n_pref}N{m_tnm.group(4).lower()}"
+        extracted["clinical_m_stage"] = f"{m_pref}M{m_tnm.group(6).lower()}"
+        field_states["clinical_t_stage"] = "present"
+        field_states["clinical_n_stage"] = "present"
+        field_states["clinical_m_stage"] = "present"
+    else:
+        field_states["clinical_t_stage"] = "not_reported"
+        field_states["clinical_n_stage"] = "not_reported"
+        field_states["clinical_m_stage"] = "not_reported"
 
     # 5. Performance status
     m_ecog = _ECOG_RE.search(normalized_text)
@@ -303,14 +387,22 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
     # 6. Comorbidities (clause-level negation aware)
     comorb_text = _NEG_CLAUSE_RE.sub(" ", low)
     comorbs = [label for pat, label in _COMORBIDITY_PATTERNS if re.search(pat, comorb_text)]
-    if comorbs:
-        extracted["relevant_comorbidities"] = comorbs
+    canonical_comorbs = list(
+        dict.fromkeys(label for pat, label in _CANONICAL_COMORBIDITY_PATTERNS if re.search(pat, comorb_text))
+    )
+    if comorbs or canonical_comorbs:
+        extracted["relevant_comorbidities"] = comorbs or canonical_comorbs
+        extracted["comorbidities"] = canonical_comorbs or comorbs
         field_states["relevant_comorbidities"] = "present"
+        field_states["comorbidities"] = "present"
     elif _COMORB_NEG_RE.search(low) or re.search(r"\bno\s+(?:dm|diabetes|htn|shtn|hypertension)\b", low):
         extracted["relevant_comorbidities"] = []
+        extracted["comorbidities"] = []
         field_states["relevant_comorbidities"] = "confirmed_absent"
+        field_states["comorbidities"] = "confirmed_absent"
     else:
         field_states["relevant_comorbidities"] = "not_reported"
+        field_states["comorbidities"] = "not_reported"
 
     # 7. Medications
     meds = [m.title() for m in _MED_KEYWORDS if re.search(rf"\b{re.escape(m)}\b", low)]
@@ -368,11 +460,15 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         field_states["patient_goals"] = "not_reported"
 
     # 11. Imaging & pathology snippets (decimal-safe sentence splitting; preserve semicolons)
-    sentences = [s.strip() for s in re.split(r"(?<!\d)\.(?!\d)|\n+", normalized_text) if s.strip()]
+    sentences = [s.strip() for s in re.split(r"\.(?!\d)|[;\n]+", normalized_text) if s.strip()]
     img_s = [
         s
         for s in sentences
-        if re.search(r"\b(?:mri|ct|cect|pet-ct|psma|ultrasound|scan|imaging|cxr)\b", s, re.IGNORECASE)
+        if re.search(
+            r"\b(?:mri|ct|cect|pet[\s-]?ct|pet|psma|cxr|x-?ray|usg|ultrasound|vdl|dl\s+scopy|direct\s+laryngoscopy|laryngoscopy|bronchoscopy|endoscopy|colonoscopy|mammogram|scan|imaging)\b",
+            s,
+            re.IGNORECASE,
+        )
     ]
     path_s = [
         s
@@ -384,10 +480,14 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         )
     ]
     if img_s:
-        extracted["imaging_summary"] = ". ".join(img_s[:3])
+        img_joined = ". ".join(img_s[:4])
+        extracted["imaging_summary"] = img_joined
+        extracted["imaging_findings"] = img_joined
         field_states["imaging_summary"] = "present"
+        field_states["imaging_findings"] = "present"
     else:
         field_states["imaging_summary"] = "not_reported"
+        field_states["imaging_findings"] = "not_reported"
     if path_s:
         extracted["pathology_summary"] = ". ".join(path_s[:3])
         field_states["pathology_summary"] = "present"
@@ -443,8 +543,21 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         extracted["biomarkers"] = list(dict.fromkeys(bm_list))
         field_states["biomarkers"] = "present"
 
-    # 13. Social context / SDOH (occupation, travel distance, insurance, financial constraints)
-    social_items: list[str] = []
+    # 13. Social context / SDOH & Personal Habits
+    habit_positive_text = re.sub(
+        r"\b(?:non-?smoker|never\s+smoked|no\s+(?:smoking|tobacco|alcohol)|non-?alcoholic|denies\s+(?:smoking|tobacco|alcohol))\b[^.;,\n]{0,40}",
+        " ",
+        low,
+        flags=re.IGNORECASE,
+    )
+    habits = list(dict.fromkeys(label for pat, label in _HABIT_PATTERNS if re.search(pat, habit_positive_text)))
+    if habits:
+        extracted["personal_history"] = habits
+        field_states["personal_history"] = "present"
+    else:
+        field_states["personal_history"] = "not_reported"
+
+    social_items: list[str] = list(habits)
     for pat in (
         r"\b(?:lives|resides|travels?)\s+\d{1,4}\s*km\b[^.;\n]{0,60}",
         r"\b\d{1,4}\s*km\s+(?:away|from\s+(?:the\s+)?(?:center|hospital|clinic))\b[^.;\n]{0,50}",
@@ -474,6 +587,7 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
         r"\bipss\s*(?:score\s*)?(?:is|of|:|=)?\s*\d{1,2}",
         r"\bpsma\s+pet[\s/-]?ct\b[^.;\n]{0,60}",
         r"\b(?:mri\s+brain|brain\s+mri)\b[^.;\n]{0,60}",
+        r"\b(?:blood\s+parameters|routine\s+bloods?|labs?|cbc|lft|rft)\s+(?:are\s+|is\s+|were\s+)?(?:normal|within\s+normal\s+limits|wnl)\b",
     ):
         for m_inv in re.finditer(pat, normalized_text, re.IGNORECASE):
             inv_items.append(m_inv.group(0).strip())
@@ -493,32 +607,48 @@ def parse_clinical_intake_text(raw_text: str, *, use_llm: bool = False) -> dict[
                 extracted[k] = v
                 field_states[k] = "present"
 
+    raw_summary = (raw_text or "").strip()
     temp_case = SyntheticCase.model_validate(
         {
             "scenario_title": f"{extracted.get('primary_site', 'Oncology')} Intake Draft",
-            "case_summary": raw_text or "Pending case summary",
+            "case_summary": raw_summary if len(raw_summary) >= 10 else f"{raw_summary} — Pending case summary".strip(" —"),
             "age_years": extracted.get("age_years"),
             "sex_at_birth": extracted.get("sex_at_birth"),
             "primary_site": extracted.get("primary_site"),
             "histology": extracted.get("histology"),
+            "clinical_t_stage": extracted.get("clinical_t_stage"),
+            "clinical_n_stage": extracted.get("clinical_n_stage"),
+            "clinical_m_stage": extracted.get("clinical_m_stage"),
             "performance_status": extracted.get("performance_status"),
             "performance_status_scale": extracted.get("performance_status_scale"),
-            "relevant_comorbidities": extracted.get("relevant_comorbidities") or [],
-            "current_medications": extracted.get("current_medications") or [],
-            "prior_treatment": extracted.get("prior_treatment") or [],
-            "imaging_summary": extracted.get("imaging_summary"),
-            "pathology_summary": extracted.get("pathology_summary"),
-            "relevant_comorbidities": extracted.get("relevant_comorbidities", []),
-            "current_medications": extracted.get("current_medications", []),
-            "known_allergies": extracted.get("known_allergies", []),
-            "prior_treatment": extracted.get("prior_treatment", []),
-            "patient_goals": extracted.get("patient_goals", []),
-            "social_context": extracted.get("social_context", []),
-            "relevant_investigations": extracted.get("relevant_investigations", []),
+            "relevant_comorbidities": extracted.get("relevant_comorbidities") if isinstance(extracted.get("relevant_comorbidities"), list) else [],
+            "current_medications": extracted.get("current_medications") if isinstance(extracted.get("current_medications"), list) else [],
+            "known_allergies": extracted.get("known_allergies") if isinstance(extracted.get("known_allergies"), list) else [],
+            "prior_treatment": extracted.get("prior_treatment") if isinstance(extracted.get("prior_treatment"), list) else [],
+            "patient_goals": extracted.get("patient_goals") if isinstance(extracted.get("patient_goals"), list) else [],
+            "social_context": extracted.get("social_context") if isinstance(extracted.get("social_context"), list) else [],
+            "relevant_investigations": extracted.get("relevant_investigations") if isinstance(extracted.get("relevant_investigations"), list) else [],
             "imaging_summary": extracted.get("imaging_summary"),
             "pathology_summary": extracted.get("pathology_summary"),
         }
     )
+
+    if (
+        extracted.get("primary_site")
+        and extracted.get("clinical_t_stage")
+        and extracted.get("clinical_n_stage")
+        and extracted.get("clinical_m_stage")
+    ):
+        try:
+            from app.services.staging.engine import derive_or_verify_staging
+
+            stg = derive_or_verify_staging(temp_case, enable_llm=False)
+            sg = stg.get("derived_stage_group")
+            if stg.get("status") == "mapped" and isinstance(sg, str) and sg and "pending" not in sg.lower():
+                extracted["stage_group"] = sg
+                field_states["stage_group"] = "present"
+        except Exception:
+            pass
 
     return {
         "raw_text": raw_text,

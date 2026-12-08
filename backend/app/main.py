@@ -6,11 +6,13 @@ import logging
 import sys
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.agent_schemas import AgentAssessment
+from pydantic import BaseModel
+
 from app.agents.catalog import AGENT_PROFILES, EXPECTED_AGENT_COUNT
 from app.config import APP_NAME, APP_VERSION, CORS_ORIGINS
 from app.clinical_fields import require_supported_registry_version
@@ -39,6 +41,7 @@ from contextlib import asynccontextmanager
 from app.services.ollama import (
     AgentGenerationError,
     OllamaUnavailable,
+    ensure_local_ollama_preflight,
     ensure_ollama_service_and_model,
     generate_agent_assessment,
     get_ollama_status,
@@ -56,6 +59,12 @@ logger = logging.getLogger("radonc.agent")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     apply_process_cpu_cap()
+    try:
+        reconciled = run_store.reconcile_orphaned_running_runs()
+        if reconciled > 0:
+            logger.info("Reconciled %d orphaned running/queued simulation run(s) on startup.", reconciled)
+    except Exception as exc:
+        logger.warning("Orphaned run reconciliation warning: %s", exc)
     try:
         from app.services.evidence.store import initialize_evidence_tables, seed_curated_landmark_trials
         from app.services.evidence.sync_service import maybe_start_background_freshness_sync
@@ -99,7 +108,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
@@ -189,6 +198,21 @@ async def save_training_case_version(patient_id: str, request: PatientCaseUpdate
         raise HTTPException(status_code=404, detail="Patient record not found.") from exc
 
 
+@app.delete("/api/patients")
+async def delete_all_training_patients() -> dict[str, object]:
+    """Delete all saved patients, versions, runs, and intake sessions when no run is active."""
+    if batch_is_running() or round_is_running():
+        raise HTTPException(
+            status_code=409,
+            detail="Stop the active MDT run before deleting all cases.",
+        )
+    try:
+        deleted_count = run_store.delete_all_patients(allow_stale_running=True)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"deleted_patients": deleted_count, "status": "ok"}
+
+
 @app.delete("/api/patients/{patient_id}")
 async def delete_training_patient(patient_id: str) -> dict[str, object]:
     """Delete a training patient and its linked simulation outputs."""
@@ -210,6 +234,7 @@ async def create_patient_simulation(
     """Run only a case version already saved under this training record."""
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    await ensure_local_ollama_preflight()
     try:
         enforce_preflight_resource_budgets()
     except ResourceBudgetExceeded as exc:
@@ -240,6 +265,7 @@ async def assess_saved_patient_case(patient_id: str, case_version_id: str) -> di
     """Generate and persist the standalone RO-01 assessment against a saved version."""
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    await ensure_local_ollama_preflight()
     try:
         enforce_preflight_resource_budgets()
     except ResourceBudgetExceeded as exc:
@@ -410,6 +436,7 @@ async def trigger_full_simulation(
     """Execute all 4 simulation rounds (R1, R2, R3, R4) sequentially on single click."""
     if batch_is_running() or round_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    await ensure_local_ollama_preflight()
     try:
         enforce_preflight_resource_budgets()
     except ResourceBudgetExceeded as exc:
@@ -658,6 +685,7 @@ async def start_mdt_round(
 ) -> dict[str, object]:
     if round_is_running() or batch_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    await ensure_local_ollama_preflight()
     try:
         enforce_preflight_resource_budgets()
     except ResourceBudgetExceeded as exc:
@@ -720,6 +748,7 @@ async def resume_mdt_round(
 ) -> dict[str, object]:
     if round_is_running() or batch_is_running():
         raise HTTPException(status_code=409, detail="Another local model run is already active.")
+    await ensure_local_ollama_preflight()
     try:
         enforce_preflight_resource_budgets()
     except ResourceBudgetExceeded as exc:
@@ -759,6 +788,7 @@ async def create_pre_mdt_intake(request: IntakeSessionCreateRequest) -> dict[str
     return create_intake_session(request.case)
 
 
+@app.post("/api/cases/parse-intake")
 @app.post("/api/intakes/parse")
 async def parse_pre_mdt_intake_text(request: IntakeParseRequest) -> dict[str, object]:
     """Parse unstructured clinical text into structured intake fields, PHI alerts, and safety flags."""
@@ -782,11 +812,19 @@ async def reply_to_pre_mdt_intake(
         raise HTTPException(status_code=500, detail="Intake audit integrity verification failed.") from exc
 
     case = SyntheticCase.model_validate(session["case"])
-    active_q = (
-        {"domain": request.active_domain, "field_id": request.active_field_id}
-        if request.active_domain
-        else session["screening"].get("next_question")
-    )
+    active_q = session["screening"].get("next_question")
+    if request.active_domain:
+        matched_q = next(
+            (
+                q
+                for q in (session["screening"].get("questions") or [])
+                if q.get("domain") == request.active_domain
+                and (not request.active_field_id or q.get("field_id") == request.active_field_id)
+            ),
+            None,
+        )
+        active_q = matched_q or {"domain": request.active_domain, "field_id": request.active_field_id}
+    active_q_key = active_q.get("question_key") if isinstance(active_q, dict) else None
     events = parse_conversational_reply(request.reply_text, active_question=active_q, case=case)
     try:
         for ev in events:
@@ -797,18 +835,48 @@ async def reply_to_pre_mdt_intake(
                 value=ev.get("value"),
                 domain=ev.get("domain"),
                 source_text=request.reply_text,
+                question_key=active_q_key,
             )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    from app.services.intake.clinical_parser import parse_clinical_intake_text
+
+    parsed_reply = parse_clinical_intake_text(request.reply_text, use_llm=False)
+    extracted_updates: dict[str, object] = {
+        ev["field_id"]: ev.get("value")
+        for ev in events
+        if ev.get("field_id")
+    }
+    reply_name = (parsed_reply.get("extracted_fields") or {}).get("patient_name") or session.get("extracted_patient_name")
+    if reply_name:
+        extracted_updates["patient_name"] = reply_name
 
     screening = session.get("screening") or {}
     return {
         "session": session,
         "applied_events": events,
+        "extracted_updates": extracted_updates,
         "next_question": screening.get("next_question"),
         "phi_alerts": screening.get("phi_alerts", []),
         "safety_flags": screening.get("safety_flags", []),
     }
+
+
+@app.patch("/api/intakes/{session_id}/sync-form")
+@app.post("/api/intakes/{session_id}/sync")
+async def sync_pre_mdt_intake_form(
+    session_id: str, payload: dict[str, Any] = Body(...),
+) -> dict[str, object]:
+    """Sync live Page 2 form edits into an active INT-00 session and advance next_question."""
+    from app.services.intake_store import sync_intake_session_form
+
+    try:
+        return sync_intake_session_form(session_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Intake session not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/intakes/{session_id}")
@@ -864,7 +932,9 @@ async def promote_pre_mdt_intake(
     """Create an immutable patient case version from an accepted, audited intake."""
     try:
         return promote_accepted_intake_to_patient(
-            session_id, patient_name=request.patient_name, patient_id=request.patient_id,
+            session_id,
+            patient_name=request.patient_name,
+            patient_id=request.patient_id or request.existing_patient_id,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Intake session not found.") from exc
@@ -879,6 +949,7 @@ async def screen_pre_mdt_intake(request: CaseIntakeScreenRequest) -> dict[str, o
         return screen_case_intake(
             request.case,
             declined_domains=request.declined_domains,
+            use_llm_questions=request.use_llm_questions,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -960,6 +1031,69 @@ async def trigger_evidence_sync(request: EvidenceSyncRequest) -> EvidenceSyncRes
     return EvidenceSyncResponse(**res)
 
 
+class _EvidenceResolveRequest(BaseModel):
+    source_ids: list[str] = []
+
+
+@app.post("/api/evidence/resolve")
+async def resolve_evidence_batch(request: _EvidenceResolveRequest) -> dict[str, object]:
+    """Resolve multiple cited source_ids against SQLite evidence_items and ReferenceCatalogue."""
+    from app.services.evidence.citation_gate import normalize_source_id
+    from app.services.evidence.store import find_evidence_by_identifier, initialize_evidence_tables
+    from app.services.reference_catalogue import get_active_reference_catalogue
+
+    initialize_evidence_tables()
+    cat_entries = get_active_reference_catalogue()
+    cat_lookup: dict[str, Any] = {}
+    for entry in cat_entries:
+        cat_lookup[entry.source_id.upper()] = entry
+        for alias in entry.aliases or []:
+            cat_lookup[alias.upper()] = entry
+
+    items: dict[str, dict[str, object]] = {}
+    unresolved_ids: list[str] = []
+
+    for raw_id in request.source_ids:
+        norm_id = normalize_source_id(raw_id)
+        if not norm_id:
+            continue
+        db_row = find_evidence_by_identifier(norm_id)
+        if db_row is not None:
+            items[raw_id] = EvidenceItemOut(**db_row).model_dump()
+            continue
+        cat_entry = cat_lookup.get(norm_id.upper())
+        if cat_entry is not None:
+            pub_year = int(cat_entry.publication_date[:4]) if cat_entry.publication_date[:4].isdigit() else None
+            passages = [
+                str(p.get("summary") or p.get("passage") or "").strip()
+                for p in (cat_entry.key_passages or [])[:2]
+                if isinstance(p, dict)
+            ]
+            rec_text = "; ".join(p for p in passages if p) or None
+            doi_or_url = cat_entry.doi_or_url or ""
+            resolved = EvidenceItemOut(
+                evidence_id=cat_entry.source_id,
+                source_type=cat_entry.source_type,
+                title=cat_entry.title,
+                short_name=cat_entry.source_id,
+                journal_or_org=cat_entry.organization,
+                publication_year=pub_year,
+                publication_date=cat_entry.publication_date,
+                doi=doi_or_url if doi_or_url.startswith("10.") else None,
+                url=doi_or_url if doi_or_url.startswith("http") else None,
+                disease_site=", ".join(cat_entry.topics[:2]) if cat_entry.topics else "Oncology",
+                level_of_evidence=cat_entry.edition_or_version,
+                clinical_recommendation=rec_text,
+                abstract_snippet=rec_text,
+                fetched_at=cat_entry.update_date or cat_entry.publication_date or "catalogue",
+            )
+            items[raw_id] = resolved.model_dump()
+            continue
+        unresolved_ids.append(raw_id)
+
+    return {"items": items, "unresolved_ids": unresolved_ids}
+
+
 @app.post("/api/evidence/verify-citations", response_model=CitationVerifyResponse)
 async def verify_evidence_citations(request: CitationVerifyRequest) -> CitationVerifyResponse:
     from app.services.evidence.citation_gate import verify_citations_against_grid
@@ -999,6 +1133,13 @@ async def list_llm_providers() -> LlmProviderCatalogResponse:
 @app.post("/api/llm/test-provider", response_model=LlmProviderTestResponse)
 async def test_llm_provider(request: LlmProviderTestRequest) -> LlmProviderTestResponse:
     from app.services.llm.router import test_provider_connection
+    from app.services.llm.settings_store import validate_provider_base_url
+
+    if request.base_url:
+        try:
+            validate_provider_base_url(request.base_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     res = await test_provider_connection(
         request.provider,

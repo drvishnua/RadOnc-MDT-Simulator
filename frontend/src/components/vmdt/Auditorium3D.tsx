@@ -29,6 +29,7 @@ export interface Auditorium3DProps {
   cameraPanMode?: CameraPanMode;
   seatStatuses?: Record<string, AgentSeatStatus>;
   seatConclusions?: Record<string, string>;
+  seatErrors?: Record<string, string>;
   seatRedFlags?: Record<string, SeatRedFlagMeta>;
   activeSpeakerId?: string | null;
   selectedAgentId?: string | null;
@@ -78,8 +79,8 @@ const STATUS_LABEL: Record<AgentSeatStatus, string> = {
 };
 
 const ARC_CENTER_Z = -4.6;
-const MIN_ANGLE_DEG = -72;
-const MAX_ANGLE_DEG = 72;
+const MIN_ANGLE_DEG = -68;
+const MAX_ANGLE_DEG = 68;
 
 function degToRad(deg: number): number {
   return (deg * Math.PI) / 180;
@@ -140,6 +141,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
   cameraPanMode = "auto",
   seatStatuses = {},
   seatConclusions = {},
+  seatErrors = {},
   seatRedFlags = {},
   activeSpeakerId = null,
   selectedAgentId = null,
@@ -152,6 +154,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [hoveredTeam, setHoveredTeam] = useState<TeamId | null>(null);
+  const [focusedTeam, setFocusedTeam] = useState<TeamId | null>(null);
   const [hoveredAgentId, setHoveredAgentId] = useState<string | null>(null);
   const [pinnedAgentId, setPinnedAgentId] = useState<string | null>(null);
   const [seatCoords, setSeatCoords] = useState<Record<string, ScreenPoint>>({});
@@ -161,6 +164,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
     y: 0,
     zoom: 0,
   });
+  const [sliderControlsOpen, setSliderControlsOpen] = useState(false);
 
   const [touchDetected, setTouchDetected] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -184,6 +188,15 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
   // Keep latest props in refs for the animation/raycast loop
   const hoveredAgentRef = useRef<string | null>(null);
   const pinnedAgentRef = useRef<string | null>(null);
+  const focusedTeamRef = useRef<TeamId | null>(null);
+  const isPopoverHoveredRef = useRef<boolean>(false);
+  const hoverLeaveTimerRef = useRef<number | null>(null);
+  const frozenPopoverPosRef = useRef<{
+    agentId: string;
+    left: number;
+    top: number;
+    flipBelow: boolean;
+  } | null>(null);
   const selectedAgentRef = useRef<string | null>(selectedAgentId);
   const activeSpeakerRef = useRef<string | null>(activeSpeakerId);
   const seatStatusesRef = useRef<Record<string, AgentSeatStatus>>(seatStatuses);
@@ -193,6 +206,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
 
   hoveredAgentRef.current = hoveredAgentId;
   pinnedAgentRef.current = pinnedAgentId;
+  focusedTeamRef.current = focusedTeam;
   selectedAgentRef.current = selectedAgentId;
   activeSpeakerRef.current = activeSpeakerId;
   seatStatusesRef.current = seatStatuses;
@@ -203,8 +217,15 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        isPopoverHoveredRef.current = false;
+        frozenPopoverPosRef.current = null;
+        if (hoverLeaveTimerRef.current !== null) {
+          window.clearTimeout(hoverLeaveTimerRef.current);
+          hoverLeaveTimerRef.current = null;
+        }
         setPinnedAgentId(null);
         setHoveredAgentId(null);
+        setFocusedTeam(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -224,8 +245,8 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
     const weights = teamGroups.map((g) => Math.max(5.2, g.members.length + 1.8));
     const totalWeight = weights.reduce((acc, w) => acc + w, 0);
 
-    const tierRadii = [5.6, 7.5, 9.4];
-    const tierHeights = [0.18, 0.55, 0.94];
+    const tierRadii = [5.4, 7.7, 10.0];
+    const tierHeights = [0.2, 0.72, 1.28];
 
     const computedSeats: SeatPlacement[] = [];
     const computedWedges: WedgePlacement[] = [];
@@ -284,7 +305,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
         a0,
         a1,
         aMid,
-        labelWorldPos: polarToWorld(aMid, 10.65, 0.96),
+        labelWorldPos: polarToWorld(aMid, 11.35, 1.3),
       });
     });
 
@@ -319,8 +340,14 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
     scene.environment = envTexture;
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    const baseCamPos = new THREE.Vector3(0, 8.8, 16.0);
-    const lookTarget = new THREE.Vector3(0, 1.15, -1.6);
+    const baseCamPos =
+      mode === "hall"
+        ? new THREE.Vector3(0, 10.2, 17.6)
+        : new THREE.Vector3(0, 9.6, 16.4);
+    const lookTarget =
+      mode === "hall"
+        ? new THREE.Vector3(0, 1.05, -1.4)
+        : new THREE.Vector3(0, 1.25, -1.6);
     camera.position.copy(baseCamPos);
     camera.lookAt(lookTarget);
 
@@ -436,12 +463,18 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
 
     // 3 Stepped Semi-Circular Amphitheater Tiers per Team Wedge (alternating subtle contrast)
     const tierConfigs = [
-      { rIn: 4.6, rOut: 6.55, h: 0.18 },
-      { rIn: 6.55, rOut: 8.45, h: 0.55 },
-      { rIn: 8.45, rOut: 10.4, h: 0.94 },
+      { rIn: 4.3, rOut: 6.55, h: 0.2 },
+      { rIn: 6.55, rOut: 8.85, h: 0.72 },
+      { rIn: 8.85, rOut: 11.15, h: 1.28 },
     ];
+    const wedgeEntries: Array<{
+      mesh: THREE.Mesh;
+      teamId: TeamId;
+      mat: THREE.MeshStandardMaterial;
+    }> = [];
     wedges.forEach((w, wIdx) => {
-      const mat = wIdx % 2 === 0 ? tierEvenMat : tierOddMat;
+      const baseMat = wIdx % 2 === 0 ? tierEvenMat : tierOddMat;
+      const mat = baseMat.clone();
       const aStart = wIdx === 0 ? w.a0 - 2 : w.a0;
       const aEnd = wIdx === wedges.length - 1 ? w.a1 + 2 : w.a1;
       tierConfigs.forEach((tc) => {
@@ -449,16 +482,19 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
         const mesh = new THREE.Mesh(geom, mat);
         mesh.position.z = ARC_CENTER_Z;
         mesh.receiveShadow = true;
+        mesh.userData = { teamId: w.teamId };
         scene.add(mesh);
+        wedgeEntries.push({ mesh, teamId: w.teamId, mat });
       });
     });
+    const wedgeMeshes = wedgeEntries.map((entry) => entry.mesh);
 
     // Stepped Tier Edge Arc Trims
     [
-      { r: 4.62, y: 0.19 },
-      { r: 6.55, y: 0.56 },
-      { r: 8.45, y: 0.95 },
-      { r: 10.38, y: 0.95 },
+      { r: 4.32, y: 0.21 },
+      { r: 6.55, y: 0.73 },
+      { r: 8.85, y: 1.29 },
+      { r: 11.13, y: 1.29 },
     ].forEach((edge) => {
       const trimGeom = buildTierSectorGeometry(edge.r - 0.025, edge.r + 0.025, MIN_ANGLE_DEG - 2, MAX_ANGLE_DEG + 2, 0.02, 48);
       const trimMesh = new THREE.Mesh(trimGeom, tierTrimMat);
@@ -482,16 +518,16 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
       scene.add(riser);
     };
     dividerAngles.forEach((ang) => {
-      const t1a = polarToWorld(ang, 4.6, 0.19);
-      const t1b = polarToWorld(ang, 6.55, 0.19);
-      const t2a = polarToWorld(ang, 6.55, 0.56);
-      const t2b = polarToWorld(ang, 8.45, 0.56);
-      const t3a = polarToWorld(ang, 8.45, 0.95);
-      const t3b = polarToWorld(ang, 10.4, 0.95);
+      const t1a = polarToWorld(ang, 4.3, 0.21);
+      const t1b = polarToWorld(ang, 6.55, 0.21);
+      const t2a = polarToWorld(ang, 6.55, 0.73);
+      const t2b = polarToWorld(ang, 8.85, 0.73);
+      const t3a = polarToWorld(ang, 8.85, 1.29);
+      const t3b = polarToWorld(ang, 11.15, 1.29);
       addHorizontalAisle(t1a, t1b);
-      addVerticalRiser(t1b, 0.19, 0.56, ang);
+      addVerticalRiser(t1b, 0.21, 0.73, ang);
       addHorizontalAisle(t2a, t2b);
-      addVerticalRiser(t2b, 0.56, 0.95, ang);
+      addVerticalRiser(t2b, 0.73, 1.29, ang);
       addHorizontalAisle(t3a, t3b);
     });
 
@@ -669,19 +705,45 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2(-99, -99);
     const baseOrbitRadius = baseCamPos.z - lookTarget.z;
-    const maxAzimuthRad = degToRad(68);
+    const maxAzimuthRad = degToRad(76);
     let targetNormX = 0;
     let targetNormY = 0;
     let targetZoomNorm = 0;
     let currentAzimuth = 0;
     let currentRadius = baseOrbitRadius;
 
+    const clearHoverTimer = () => {
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
+    };
+
+    const scheduleHoverClear = (resetPan = false) => {
+      if (hoverLeaveTimerRef.current !== null || isPopoverHoveredRef.current) return;
+      hoverLeaveTimerRef.current = window.setTimeout(() => {
+        hoverLeaveTimerRef.current = null;
+        if (!isPopoverHoveredRef.current) {
+          setHoveredAgentId(null);
+          setHoveredTeam(null);
+          if (resetPan && pinnedAgentRef.current === null) {
+            targetNormX = 0;
+            targetNormY = 0;
+          }
+        }
+      }, 220);
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       pointerNdc.set(nx, ny);
-      if (effectivePanModeRef.current === "mouse") {
+      if (
+        effectivePanModeRef.current === "mouse" &&
+        !isPopoverHoveredRef.current &&
+        pinnedAgentRef.current === null
+      ) {
         targetNormX = nx;
         targetNormY = ny;
       }
@@ -689,14 +751,21 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(hitboxes, false);
       if (hits.length > 0) {
+        clearHoverTimer();
         const { agentId, teamId } = hits[0].object.userData as { agentId: string; teamId: TeamId };
         setHoveredAgentId(agentId);
         setHoveredTeam(teamId);
         renderer.domElement.style.cursor = "pointer";
       } else {
-        setHoveredAgentId(null);
-        setHoveredTeam(null);
-        renderer.domElement.style.cursor = "default";
+        const wedgeHits = raycaster.intersectObjects(wedgeMeshes, false);
+        if (wedgeHits.length > 0) {
+          const { teamId } = wedgeHits[0].object.userData as { teamId: TeamId };
+          setHoveredTeam(teamId);
+          renderer.domElement.style.cursor = "pointer";
+        } else {
+          renderer.domElement.style.cursor = "default";
+        }
+        scheduleHoverClear(false);
       }
     };
 
@@ -707,17 +776,26 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(hitboxes, false);
       if (hits.length > 0) {
+        clearHoverTimer();
         const { agentId } = hits[0].object.userData as { agentId: string };
         setPinnedAgentId((prev) => (prev === agentId ? null : agentId));
         onSelectAgent?.(agentId);
       } else {
         setPinnedAgentId(null);
+        const wedgeHits = raycaster.intersectObjects(wedgeMeshes, false);
+        if (wedgeHits.length > 0) {
+          const { teamId } = wedgeHits[0].object.userData as { teamId: TeamId };
+          frozenPopoverPosRef.current = null;
+          setFocusedTeam((prev) => (prev === teamId ? null : teamId));
+        }
       }
     };
 
     const handlePointerLeave = () => {
-      targetNormX = 0;
-      targetNormY = 0;
+      if (isPopoverHoveredRef.current || pinnedAgentRef.current !== null) {
+        return;
+      }
+      scheduleHoverClear(true);
     };
 
     const handleWheel = (e: WheelEvent) => {
@@ -758,26 +836,56 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
       rafId = requestAnimationFrame(animate);
       const t = timeMs * 0.001;
 
-      // Anchored orbital rotation & zoom around center point (0, 1.15, -1.6) in front of stage & seats
+      // Anchored orbital rotation & zoom (supports click-to-center team division focus)
       if (effectivePanModeRef.current === "slider") {
         targetNormX = sliderPanRef.current.x;
         targetNormY = sliderPanRef.current.y;
         targetZoomNorm = sliderPanRef.current.zoom;
       }
-      const targetAzimuth = targetNormX * maxAzimuthRad;
-      currentAzimuth += (targetAzimuth - currentAzimuth) * 0.08;
-      const targetRadius =
+      const curFocusedTeam = focusedTeamRef.current;
+      const focusedWedge = curFocusedTeam
+        ? wedges.find((w) => w.teamId === curFocusedTeam) ?? null
+        : null;
+
+      let desiredAzimuth = targetNormX * maxAzimuthRad;
+      let desiredRadius =
         targetZoomNorm >= 0
           ? baseOrbitRadius - targetZoomNorm * (baseOrbitRadius - 9.5)
           : baseOrbitRadius - targetZoomNorm * (24.0 - baseOrbitRadius);
-      currentRadius += (targetRadius - currentRadius) * 0.08;
-      const targetCamY = Math.max(4.4, baseCamPos.y + targetNormY * 3.0);
+      let desiredCamY = Math.max(4.4, baseCamPos.y + targetNormY * 3.0);
+      let desiredLookX = lookTarget.x;
+      let desiredLookY = lookTarget.y + targetNormY * 0.35;
+      let desiredLookZ = lookTarget.z;
+
+      if (focusedWedge) {
+        const teamMidWorld = polarToWorld(focusedWedge.aMid, 7.6, 0.75);
+        desiredAzimuth = degToRad(focusedWedge.aMid) * 0.95 + targetNormX * degToRad(4);
+        desiredRadius = baseOrbitRadius * 0.8;
+        desiredCamY = baseCamPos.y - 0.55 + targetNormY * 0.45;
+        desiredLookX = teamMidWorld.x * 0.65;
+        desiredLookY = 0.95 + targetNormY * 0.15;
+        desiredLookZ = lookTarget.z + (teamMidWorld.z - lookTarget.z) * 0.35;
+      }
+
+      currentAzimuth += (desiredAzimuth - currentAzimuth) * 0.08;
+      currentRadius += (desiredRadius - currentRadius) * 0.08;
       camera.position.x = Math.sin(currentAzimuth) * currentRadius;
-      camera.position.z = lookTarget.z + Math.cos(currentAzimuth) * currentRadius;
-      camera.position.y += (targetCamY - camera.position.y) * 0.08;
-      currentLook.x = lookTarget.x;
-      currentLook.y += (lookTarget.y + targetNormY * 0.35 - currentLook.y) * 0.08;
+      camera.position.z = desiredLookZ + Math.cos(currentAzimuth) * currentRadius;
+      camera.position.y += (desiredCamY - camera.position.y) * 0.08;
+      currentLook.x += (desiredLookX - currentLook.x) * 0.08;
+      currentLook.y += (desiredLookY - currentLook.y) * 0.08;
+      currentLook.z += (desiredLookZ - currentLook.z) * 0.08;
       camera.lookAt(currentLook);
+
+      wedgeEntries.forEach((we) => {
+        if (curFocusedTeam && we.teamId === curFocusedTeam) {
+          we.mat.emissive.setHex(0x1d4ed8);
+          we.mat.emissiveIntensity = 0.22;
+        } else {
+          we.mat.emissive.setHex(0x000000);
+          we.mat.emissiveIntensity = 0;
+        }
+      });
 
       // Update seat status rings, beams, and hover lift
       const curMode = modeRef.current;
@@ -801,10 +909,11 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
           selectedAgentRef.current === entry.agent.id;
         const isSpeaker = curMode === "live" && rawStatus === "running";
 
-        const targetY = entry.baseY + (isHighlighted ? 0.14 : isSpeaker ? Math.sin(t * 4) * 0.05 + 0.08 : 0);
+        const targetY = entry.baseY + (isHighlighted ? 0.22 : isSpeaker ? Math.sin(t * 4) * 0.05 + 0.08 : 0);
         entry.group.position.y += (targetY - entry.group.position.y) * 0.14;
 
-        const targetScale = isHighlighted ? 0.96 : isSpeaker ? 0.92 : 0.84;
+        const isDimmedByFocus = Boolean(curFocusedTeam && entry.agent.teamId !== curFocusedTeam && !isHighlighted);
+        const targetScale = isHighlighted ? 1.02 : isDimmedByFocus ? 0.78 : isSpeaker ? 0.92 : 0.84;
         entry.group.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.14);
 
         // Subtle realistic idle breathing & gentle head micro-turns
@@ -813,11 +922,19 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
         entry.headGroup.rotation.y = Math.sin(p * 0.55) * (isSpeaker ? 0.14 : 0.06);
         entry.headGroup.rotation.x = Math.cos(p * 0.7) * 0.025;
 
+        const dimFactor = isDimmedByFocus ? 0.25 : 1;
         if (curMode === "live") {
-          entry.beamMat.color.setHex(STATUS_HEX[rawStatus]);
-          entry.beamMat.opacity = isSpeaker ? 0.24 + Math.sin(t * 5) * 0.08 : rawStatus === "completed" || rawStatus === "failed" ? 0.12 : 0.04;
+          entry.beamMat.color.setHex(isHighlighted ? 0x38bdf8 : STATUS_HEX[rawStatus]);
+          entry.beamMat.opacity =
+            (isHighlighted
+              ? 0.24
+              : isSpeaker
+                ? 0.24 + Math.sin(t * 5) * 0.08
+                : rawStatus === "completed" || rawStatus === "failed"
+                  ? 0.12
+                  : 0.04) * dimFactor;
         } else {
-          entry.beamMat.opacity = isHighlighted ? 0.14 : 0;
+          entry.beamMat.opacity = (isHighlighted ? 0.22 : 0) * dimFactor;
         }
       });
 
@@ -857,6 +974,7 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      clearHoverTimer();
       cancelAnimationFrame(rafId);
       themeObserver.disconnect();
       resizeObserver.disconnect();
@@ -880,11 +998,40 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
 
   const containerRect = containerRef.current?.getBoundingClientRect();
   const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const winH = typeof window !== "undefined" ? window.innerHeight : 720;
   const absX = activePoint ? (containerRect?.left ?? 0) + activePoint.x : 0;
   const absY = activePoint ? (containerRect?.top ?? 0) + activePoint.y : 0;
-  const popoverLeft = Math.min(Math.max(absX, 160), winW - 160);
-  const flipBelow = absY < 270;
-  const popoverTop = flipBelow ? Math.max(absY + 26, 68) : absY - 16;
+  const computedLeft = Math.min(Math.max(absX, 160), winW - 160);
+  const computedFlipBelow = absY < 270;
+  const computedTop = computedFlipBelow
+    ? Math.min(Math.max(absY + 26, 68), winH - 220)
+    : Math.min(Math.max(absY - 16, 220), winH - 24);
+
+  let popoverLeft = computedLeft;
+  let popoverTop = computedTop;
+  let flipBelow = computedFlipBelow;
+
+  if (activeAgent && activePoint) {
+    const frozen = frozenPopoverPosRef.current;
+    if (
+      frozen &&
+      frozen.agentId === activeAgent.id &&
+      (isPopoverHoveredRef.current || pinnedAgentId === activeAgent.id)
+    ) {
+      popoverLeft = frozen.left;
+      popoverTop = frozen.top;
+      flipBelow = frozen.flipBelow;
+    } else {
+      frozenPopoverPosRef.current = {
+        agentId: activeAgent.id,
+        left: computedLeft,
+        top: computedTop,
+        flipBelow: computedFlipBelow,
+      };
+    }
+  } else {
+    frozenPopoverPosRef.current = null;
+  }
 
   const popoverNode = (
     <AnimatePresence>
@@ -898,6 +1045,27 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
           style={{
             left: `${popoverLeft}px`,
             top: `${popoverTop}px`,
+          }}
+          onPointerMove={(e) => e.stopPropagation()}
+          onMouseEnter={() => {
+            isPopoverHoveredRef.current = true;
+            if (hoverLeaveTimerRef.current !== null) {
+              window.clearTimeout(hoverLeaveTimerRef.current);
+              hoverLeaveTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={() => {
+            isPopoverHoveredRef.current = false;
+            if (hoverLeaveTimerRef.current !== null) {
+              window.clearTimeout(hoverLeaveTimerRef.current);
+            }
+            hoverLeaveTimerRef.current = window.setTimeout(() => {
+              hoverLeaveTimerRef.current = null;
+              if (!isPopoverHoveredRef.current) {
+                setHoveredAgentId(null);
+                setHoveredTeam(null);
+              }
+            }, 220);
           }}
           onClick={(e) => e.stopPropagation()}
           className={`pointer-events-auto fixed z-[9999] w-[300px] -translate-x-1/2 ${
@@ -967,6 +1135,14 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
                   </span>
                 </div>
               </div>
+              {seatStatuses[activeAgent.id] === "failed" && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-snug text-rose-700 dark:text-rose-300">
+                  <span className="font-bold">Failure Reason: </span>
+                  <span className="line-clamp-2">
+                    {seatErrors[activeAgent.id] || "Agent execution failed. Click Retry to re-run."}
+                  </span>
+                </div>
+              )}
               {seatRedFlags[activeAgent.id]?.redFlag && (
                 <div className="rounded-lg border border-rose-500/40 bg-rose-500/12 px-2 py-1 text-[10px] font-medium text-rose-700 dark:text-rose-300">
                   <span className="font-bold uppercase">Red Flag: </span>
@@ -1023,33 +1199,133 @@ export const Auditorium3D: React.FC<Auditorium3DProps> = ({
         </div>
       )}
 
+      {/* Hovered Seat Role-ID Badge */}
+      {hoveredAgentId && seatCoords[hoveredAgentId] && (
+        <div
+          style={{
+            left: `${seatCoords[hoveredAgentId].x}px`,
+            top: `${seatCoords[hoveredAgentId].y + 18}px`,
+            transform: "translate(-50%, 0)",
+          }}
+          className="pointer-events-none absolute z-20 rounded-full border border-sky-400/50 bg-slate-900/90 px-2 py-0.5 text-[10px] font-bold tracking-wide text-sky-300 shadow-md"
+        >
+          {hoveredAgentId}
+        </div>
+      )}
+
       {/* 3D-Projected Specialty Team Labels Along Outer Auditorium Rim */}
       {wedges.map((w) => {
         const pt = labelCoords[w.teamId];
         if (!pt) return null;
-        const isHot = hoveredTeam === w.teamId;
+        const isHot = hoveredTeam === w.teamId || focusedTeam === w.teamId;
         const rot = -w.aMid * 0.28;
         return (
-          <div
+          <button
             key={w.teamId}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              frozenPopoverPosRef.current = null;
+              setFocusedTeam((prev) => (prev === w.teamId ? null : w.teamId));
+            }}
             style={{
               left: `${pt.x}px`,
               top: `${pt.y}px`,
               transform: `translate(-50%, -50%) rotate(${rot}deg)`,
             }}
-            className={`pointer-events-none absolute z-20 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide transition-colors duration-200 sm:text-[11px] ${
-              isHot
-                ? "bg-blue-600/20 text-blue-700 dark:bg-sky-400/25 dark:text-sky-200 shadow-sm"
-                : "text-slate-700/90 dark:text-indigo-200/85"
+            title={`Focus ${w.label} division`}
+            className={`pointer-events-auto cursor-pointer absolute z-20 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide transition-colors duration-200 sm:text-[11px] ${
+              focusedTeam === w.teamId
+                ? "bg-blue-600 text-white shadow-md dark:bg-sky-500"
+                : isHot
+                  ? "bg-blue-600/20 text-blue-700 dark:bg-sky-400/25 dark:text-sky-200 shadow-sm"
+                  : "text-slate-700/90 hover:bg-slate-200/60 dark:text-indigo-200/85 dark:hover:bg-slate-800/60"
             }`}
           >
             {w.label}
-          </div>
+          </button>
         );
       })}
 
-      {/* Compact Floating Camera Pan Sliders (Active on Mobile/Tablet Auto or Slider Mode) */}
-      {effectivePanMode === "slider" && (
+      {/* Compact Single-Row 6-Team Division Focus Bar */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          bottom:
+            effectivePanMode === "slider" && sliderControlsOpen
+              ? "calc(max(0.55rem, env(safe-area-inset-bottom)) + 3.25rem)"
+              : "max(0.55rem, env(safe-area-inset-bottom))",
+        }}
+        className="pointer-events-auto absolute left-1/2 z-30 flex max-w-[96vw] -translate-x-1/2 flex-col items-center gap-1.5"
+      >
+        {focusedTeam && (
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-slate-900/90 px-3 py-0.5 text-[11px] font-semibold text-sky-200 shadow-lg backdrop-blur-md">
+            <span>Viewing: {TEAM_DEFINITIONS[focusedTeam].label}</span>
+            <button
+              type="button"
+              onClick={() => {
+                frozenPopoverPosRef.current = null;
+                setFocusedTeam(null);
+              }}
+              className="rounded-full bg-sky-500/25 px-2 py-0.5 text-[10px] font-bold text-sky-100 hover:bg-sky-500/40"
+            >
+              Reset View (Esc)
+            </button>
+          </div>
+        )}
+        <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full border border-slate-200/90 bg-white/85 px-2 py-1 shadow-lg backdrop-blur-md dark:border-sky-400/25 dark:bg-slate-900/85">
+          <button
+            type="button"
+            onClick={() => {
+              frozenPopoverPosRef.current = null;
+              setFocusedTeam(null);
+            }}
+            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px] ${
+              focusedTeam === null
+                ? "bg-blue-600 text-white shadow-sm dark:bg-sky-500"
+                : "text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            All Teams
+          </button>
+          {DEFAULT_TEAMS.map((tId) => {
+            const isSel = focusedTeam === tId;
+            return (
+              <button
+                key={tId}
+                type="button"
+                onClick={() => {
+                  frozenPopoverPosRef.current = null;
+                  setFocusedTeam((prev) => (prev === tId ? null : tId));
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px] ${
+                  isSel
+                    ? "bg-blue-600 text-white shadow-sm dark:bg-sky-500"
+                    : "text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                {TEAM_DEFINITIONS[tId].shortLabel}
+              </button>
+            );
+          })}
+          {effectivePanMode === "slider" && (
+            <button
+              type="button"
+              onClick={() => setSliderControlsOpen((v) => !v)}
+              className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px] ${
+                sliderControlsOpen
+                  ? "border-sky-400 bg-sky-500/20 text-sky-700 dark:text-sky-200"
+                  : "border-slate-300/80 text-slate-600 hover:bg-slate-200/70 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              Camera Controls
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Floating Camera Pan Sliders (Active when expanded in Slider/Touch Mode) */}
+      {effectivePanMode === "slider" && sliderControlsOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}

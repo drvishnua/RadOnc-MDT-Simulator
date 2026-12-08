@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -60,10 +60,14 @@ function formatSourceLabel(src: string): string {
   return found ? found.label : src.replace(/_/g, " ");
 }
 
+const PAGE_SIZE = 60;
+
 export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [stats, setStats] = useState<EvidenceStatsResponse | null>(null);
   const [items, setItems] = useState<EvidenceItemOut[]>([]);
   const [total, setTotal] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
   const [facets, setFacets] = useState<Record<string, Record<string, number>>>({});
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +93,10 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
     return () => window.clearTimeout(timer);
   }, [queryInput]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQuery, diseaseSite, sourceType, yearMin, curatedOnly]);
+
   const loadStats = useCallback(async () => {
     try {
       const s = await fetchEvidenceStats();
@@ -109,8 +117,8 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
         source_type: sourceType || undefined,
         year_min: Number.isFinite(parsedYear) ? parsedYear : undefined,
         curated_only: curatedOnly,
-        limit: 60,
-        offset: 0,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -120,7 +128,7 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
     } finally {
       setLoading(false);
     }
-  }, [debouncedQuery, diseaseSite, sourceType, yearMin, curatedOnly]);
+  }, [debouncedQuery, diseaseSite, sourceType, yearMin, curatedOnly, page]);
 
   useEffect(() => {
     void loadStats();
@@ -162,8 +170,19 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
   };
 
   const siteCounts = stats?.by_disease_site ?? facets.disease_site ?? {};
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const startIdx = total === 0 || items.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const endIdx = total === 0 || items.length === 0 ? 0 : Math.min(total, (page - 1) * PAGE_SIZE + items.length);
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    if (clamped === page) return;
+    setPage(clamped);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   return (
+    <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto">
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-6 sm:px-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -366,10 +385,34 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
       </div>
 
       {/* Results Count */}
-      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
         <span>
-          Showing <strong>{items.length}</strong> of <strong>{total}</strong> matching evidence records
+          Showing <strong>{startIdx === 0 ? 0 : `${startIdx}–${endIdx}`}</strong> of{" "}
+          <strong>{total}</strong> matching evidence records
         </span>
+        {totalPages > 1 && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => goToPage(page - 1)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Previous
+            </button>
+            <span>
+              Page <strong>{page}</strong> of <strong>{totalPages}</strong>
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => goToPage(page + 1)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -524,6 +567,35 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
               </article>
             );
           })}
+        </div>
+      )}
+
+      {!loading && totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/80 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
+          <span>
+            Showing <strong>{startIdx}–{endIdx}</strong> of <strong>{total}</strong> matching evidence records
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => goToPage(page - 1)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              ← Previous
+            </button>
+            <span className="px-2">
+              Page <strong>{page}</strong> of <strong>{totalPages}</strong>
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => goToPage(page + 1)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Next →
+            </button>
+          </div>
         </div>
       )}
 
@@ -705,6 +777,7 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
           </aside>
         </div>
       )}
+    </div>
     </div>
   );
 }

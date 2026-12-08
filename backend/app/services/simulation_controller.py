@@ -38,6 +38,16 @@ class SimulationController:
         self._pause_between_rounds_runs: set[str] = set()
         self._priority_queues: dict[tuple[str, int], list[str]] = {}
 
+    @staticmethod
+    def _is_local_ollama_panel_active() -> bool:
+        try:
+            from app.services.llm.settings_store import resolve_tier_route
+
+            route = resolve_tier_route("mdt_panelists")
+            return str(route.get("provider") or "ollama").strip().lower() == "ollama"
+        except Exception:
+            return True
+
     def configure_run(
         self,
         run_id: str,
@@ -46,7 +56,7 @@ class SimulationController:
         pause_between_rounds: bool = False,
     ) -> None:
         """Store per-run parallel batch concurrency and round-boundary pause behavior."""
-        clamped = max(1, min(6, int(batch_concurrency)))
+        clamped = 1 if self._is_local_ollama_panel_active() else max(1, min(6, int(batch_concurrency)))
         self._run_concurrency[run_id] = clamped
         if pause_between_rounds:
             self._pause_between_rounds_runs.add(run_id)
@@ -54,6 +64,8 @@ class SimulationController:
             self._pause_between_rounds_runs.discard(run_id)
 
     def get_batch_concurrency(self, run_id: str, fallback: int = 4) -> int:
+        if self._is_local_ollama_panel_active():
+            return 1
         return self._run_concurrency.get(run_id, max(1, min(6, int(fallback))))
 
     def prioritize_agent(self, run_id: str, round_number: int, agent_id: str) -> None:

@@ -26,7 +26,7 @@ interface UserProfileDrawerProps {
   stats: {
     convened: number;
     completed: number;
-    avgConsensus: number;
+    avgConsensus: number | null;
   };
   resolvedTheme: ResolvedTheme;
   onToggleTheme: () => void;
@@ -254,7 +254,7 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
                   </div>
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center dark:border-slate-800 dark:bg-slate-800/50">
                     <div className="text-lg font-bold text-blue-600 dark:text-sky-400">
-                      {stats.avgConsensus}%
+                      {stats.avgConsensus !== null ? `${stats.avgConsensus}%` : "—"}
                     </div>
                     <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Avg Consensus</div>
                   </div>

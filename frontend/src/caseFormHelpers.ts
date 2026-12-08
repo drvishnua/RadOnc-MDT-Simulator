@@ -16,6 +16,18 @@ export const PENDING_INTAKE_KEY = "radonc-mdt-pending-intake-v1";
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
+export function normalizeTnmComponent(value: string, component: "T" | "N" | "M"): string {
+  const raw = (value || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/^(yc|yp|c|p|r|a)?(?:([tnm]))?([0-4][a-c]?|is|x)$/i);
+  if (!m) return raw;
+  const prefix = (m[1] || "").toLowerCase();
+  const explicitComp = (m[2] || "").toUpperCase();
+  if (explicitComp && explicitComp !== component) return raw;
+  const suffix = m[3].toLowerCase();
+  return `${prefix}${component}${suffix}`;
+}
+
 export const FOCUSED_PANELS: Record<string, { label: string; icon: string; agentIds: string[] }> = {
   all: {
     label: "All Perspectives (38 Roles)",
@@ -61,7 +73,7 @@ export const FOCUSED_PANELS: Record<string, { label: string; icon: string; agent
 
 export const emptyForm = {
   patient_name: "",
-  scenario_title: "Multidisciplinary oncology case",
+  scenario_title: "",
   case_summary: "",
   age_years: "",
   sex_at_birth: "",
@@ -84,6 +96,40 @@ export const emptyForm = {
   resource_context: "",
   known_unknowns: ""
 };
+
+export function buildSmartScenarioTitle(form: Record<string, string>): string {
+  const age = (form.age_years || "").trim();
+  const sexRaw = (form.sex_at_birth || "").trim().toLowerCase();
+  const sexShort = sexRaw.startsWith("m") ? "M" : sexRaw.startsWith("f") ? "F" : "";
+  const ageSex = age && sexShort ? `${age}/${sexShort}` : age || sexShort;
+
+  const site = (form.primary_site || "").trim();
+  const histRaw = (form.histology || "").trim();
+  const histShortMap: Record<string, string> = {
+    "squamous cell carcinoma": "SCC",
+    "adenocarcinoma": "Adenocarcinoma",
+    "invasive ductal carcinoma (idc)": "IDC",
+    "invasive lobular carcinoma (ilc)": "ILC",
+    "small cell carcinoma": "SCLC",
+    "urothelial carcinoma": "Urothelial",
+    "glioblastoma (idh-wildtype)": "GBM",
+    "lymphoma (dlbcl / hodgkin)": "Lymphoma",
+    "neuroendocrine tumor": "NET",
+  };
+  const histShort = histShortMap[histRaw.toLowerCase()] || histRaw;
+  const siteHist = [site, histShort].filter(Boolean).join(" ");
+
+  const t = (form.clinical_t_stage || "").trim();
+  const n = (form.clinical_n_stage || "").trim();
+  const m = (form.clinical_m_stage || "").trim();
+  const sg = (form.stage_group || "").trim();
+  const tnmRaw = [t, n, m].filter(Boolean).join(" ");
+  const tnm = tnmRaw ? (/^[cp]/i.test(tnmRaw) ? tnmRaw : `c${tnmRaw}`) : "";
+  const stagePart = tnm && sg ? `${tnm} (${sg})` : tnm || sg;
+
+  if (!site && !(ageSex && histShort)) return "";
+  return [ageSex, siteHist, stagePart].filter(Boolean).join(" • ").slice(0, 160);
+}
 
 export function caseSnapshotToForm(snapshot: SyntheticCasePayload): typeof emptyForm {
   return {

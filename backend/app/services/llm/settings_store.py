@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import sqlite3
@@ -9,6 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from app import config as app_config
 from app.services import run_store
@@ -143,6 +145,28 @@ def initialize_llm_settings_table() -> None:
             )
             """
         )
+
+
+def validate_provider_base_url(raw_url: str) -> str:
+    """Validate provider base_url against unsafe schemes and cloud metadata SSRF targets."""
+    cleaned = str(raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if scheme not in {"http", "https"} or not host:
+        raise ValueError("Provider base_url must use http:// or https:// with a valid hostname.")
+    if host in {"metadata.google.internal", "metadata.goog"}:
+        raise ValueError(f"Blocked unsafe metadata hostname in base_url: {host}")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_link_local or ip_obj.is_unspecified:
+            raise ValueError(f"Blocked unsafe link-local/unspecified IP in base_url: {host}")
+    except ValueError as exc:
+        if "Blocked unsafe" in str(exc):
+            raise
+    return cleaned
 
 
 def _mask_api_key(key: str | None) -> str | None:
@@ -283,7 +307,7 @@ def update_llm_settings(patch: dict[str, Any]) -> dict[str, Any]:
                 if candidate_key:
                     raw["providers"][pid]["api_key"] = candidate_key
             if "base_url" in p_patch and p_patch["base_url"] is not None:
-                raw["providers"][pid]["base_url"] = str(p_patch["base_url"]).strip().rstrip("/")
+                raw["providers"][pid]["base_url"] = validate_provider_base_url(str(p_patch["base_url"]))
 
     patch_tiers = patch.get("tiers")
     if patch_tiers is not None:

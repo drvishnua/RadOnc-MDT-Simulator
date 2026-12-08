@@ -31,6 +31,10 @@ interface Page4SimulationProps {
   cameraPanMode?: CameraPanMode;
   simState: "idle" | "running" | "paused" | "completed" | "stopped";
   activeRound: 1 | 2 | 3 | 4;
+  liveRound?: 1 | 2 | 3 | 4;
+  maxReachedRound?: number;
+  isViewingHistoricalRound?: boolean;
+  onJumpToLive?: () => void;
   maxRounds: number;
   completedRounds: number[];
   seatStatuses: Record<string, AgentSeatStatus>;
@@ -66,6 +70,10 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
   cameraPanMode = "auto",
   simState,
   activeRound,
+  liveRound,
+  maxReachedRound,
+  isViewingHistoricalRound = false,
+  onJumpToLive,
   maxRounds,
   completedRounds,
   preMdtStaging,
@@ -93,15 +101,39 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
   const [confirmAction, setConfirmAction] = useState<"restart" | "stop" | null>(null);
   const [showRedFlagsMenu, setShowRedFlagsMenu] = useState(false);
 
-  const displayAgentId = selectedAgentId || activeSpeakerId;
+  const effectiveLiveRound = liveRound ?? activeRound;
+  const effectiveMaxReached = Math.min(
+    maxRounds,
+    maxReachedRound ?? Math.max(effectiveLiveRound, ...completedRounds, 1),
+  );
+  const effectiveActiveSpeakerId = isViewingHistoricalRound ? null : activeSpeakerId;
+
+  const displayAgentId = selectedAgentId || effectiveActiveSpeakerId;
   const displayAgent = agents.find((a) => a.id === displayAgentId) || null;
   const displayRedFlag = displayAgentId ? seatRedFlags[displayAgentId] : undefined;
+  const seatErrors = React.useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [id, st] of Object.entries(seatStatuses)) {
+      if (st !== "failed") continue;
+      const raw = (seatArguments[id] || "").replace(/^Error:\s*/i, "").trim();
+      if (!raw) continue;
+      const firstLine = raw.split(/\r?\n/)[0]?.trim() || raw;
+      const sanitized = firstLine.replace(/\b(?:sk|AIza|gsk_)[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
+      out[id] = sanitized.slice(0, 180);
+    }
+    return out;
+  }, [seatStatuses, seatArguments]);
+  const displayFailureReason = displayAgentId ? seatErrors[displayAgentId] : undefined;
   const displayText =
     (displayAgentId && seatArguments[displayAgentId]) ||
     (displayAgentId && seatConclusions[displayAgentId]) ||
     (displayAgent
-      ? `${displayAgent.displayName} (${displayAgent.specialty}) is synthesizing ${ROUND_LABELS[activeRound] || "clinical reasoning"}...`
-      : "Select any seated specialist below to inspect their round-by-round reasoning.");
+      ? isViewingHistoricalRound
+        ? `${displayAgent.displayName} (${displayAgent.specialty}) — no saved statement recorded for Round ${activeRound}.`
+        : `${displayAgent.displayName} (${displayAgent.specialty}) is synthesizing ${ROUND_LABELS[activeRound] || "clinical reasoning"}...`
+      : isViewingHistoricalRound
+        ? `Select any seated specialist below to inspect their Round ${activeRound} reasoning.`
+        : "Select any seated specialist below to inspect their round-by-round reasoning.");
 
   return (
     <section
@@ -110,20 +142,21 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
     >
       {/* Full-Viewport Seamless 3D Live Auditorium */}
       <div className="absolute inset-0 z-0">
-        <Auditorium3D
+          <Auditorium3D
           mode="live"
           agents={agents}
           cameraPanMode={cameraPanMode}
           seatStatuses={seatStatuses}
           seatConclusions={seatConclusions}
+          seatErrors={seatErrors}
           seatRedFlags={seatRedFlags}
-          activeSpeakerId={activeSpeakerId}
+          activeSpeakerId={effectiveActiveSpeakerId}
           selectedAgentId={selectedAgentId}
           onSelectAgent={onSelectAgent}
           onRunFirst={onRunFirst}
           onRetryAgent={onRetryAgent}
           onPauseAgent={onPauseAgent}
-          isSimulationRunning={simState === "running"}
+          isSimulationRunning={simState === "running" && !isViewingHistoricalRound}
         />
       </div>
 
@@ -148,18 +181,24 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                 .map((roundNum) => {
                   const isDone = completedRounds.includes(roundNum);
                   const isActive = activeRound === roundNum;
+                  const isFuture = roundNum > effectiveMaxReached;
                   return (
                     <button
                       key={roundNum}
                       type="button"
-                      onClick={() => onSelectRound(roundNum)}
-                      title={ROUND_LABELS[roundNum]}
+                      disabled={isFuture}
+                      onClick={() => {
+                        if (!isFuture) onSelectRound(roundNum);
+                      }}
+                      title={isFuture ? `Available once Round ${roundNum} starts` : ROUND_LABELS[roundNum]}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all ${
-                        isActive
-                          ? "bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.5)] dark:bg-sky-500"
-                          : isDone
-                            ? "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
-                            : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                        isFuture
+                          ? "cursor-not-allowed text-slate-400/60 opacity-45 dark:text-slate-600"
+                          : isActive
+                            ? "bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.5)] dark:bg-sky-500"
+                            : isDone
+                              ? "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                              : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                       }`}
                     >
                       <span>{ROUND_LABELS[roundNum]}</span>
@@ -168,6 +207,21 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                   );
                 })}
             </div>
+
+            {isViewingHistoricalRound && onJumpToLive && (
+              <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                <span>
+                  Viewing Round {activeRound} • Live: Round {effectiveLiveRound}
+                </span>
+                <button
+                  type="button"
+                  onClick={onJumpToLive}
+                  className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white transition hover:bg-amber-500"
+                >
+                  Jump to Live (R{effectiveLiveRound})
+                </button>
+              </div>
+            )}
 
             {preMdtStaging && (
               <span
@@ -345,6 +399,16 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                   </span>
                 </div>
 
+                {displayFailureReason && (
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="line-clamp-2">
+                      <span className="font-bold">Failure Reason: </span>
+                      {displayFailureReason}
+                    </span>
+                  </div>
+                )}
+
                 {displayRedFlag?.redFlag && (
                   <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -359,22 +423,24 @@ export const Page4Simulation: React.FC<Page4SimulationProps> = ({
                 </div>
 
                 {/* Live Animated Waveform Bar */}
-                <div className="mt-2 flex h-4 items-end justify-center gap-1" aria-hidden="true">
-                  {Array.from({ length: 28 }).map((_, idx) => (
-                    <span
-                      key={idx}
-                      style={{
-                        animationDelay: `${(idx % 7) * 0.11}s`,
-                        animationPlayState: simState === "running" ? "running" : "paused",
-                      }}
-                      className={`wave-bar w-1 rounded-full ${
-                        simState === "running"
-                          ? "h-3.5 bg-blue-500 dark:bg-sky-400"
-                          : "h-1.5 bg-slate-300 dark:bg-slate-700"
-                      }`}
-                    />
-                  ))}
-                </div>
+                {!isViewingHistoricalRound && (
+                  <div className="mt-2 flex h-4 items-end justify-center gap-1" aria-hidden="true">
+                    {Array.from({ length: 28 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          animationDelay: `${(idx % 7) * 0.11}s`,
+                          animationPlayState: simState === "running" ? "running" : "paused",
+                        }}
+                        className={`wave-bar w-1 rounded-full ${
+                          simState === "running"
+                            ? "h-3.5 bg-blue-500 dark:bg-sky-400"
+                            : "h-1.5 bg-slate-300 dark:bg-slate-700"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>

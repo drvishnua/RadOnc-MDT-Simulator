@@ -504,6 +504,53 @@ def delete_patient(patient_id: str) -> None:
         db.execute("DELETE FROM synthetic_patients WHERE patient_id = ?", (patient_id,))
 
 
+def reconcile_orphaned_running_runs() -> int:
+    """Mark any simulation runs stuck in running/queued as stopped on startup."""
+    initialize_database()
+    now = _now()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            """
+            UPDATE simulation_runs
+            SET status = 'stopped', updated_at = ?
+            WHERE status IN ('running', 'queued')
+            """,
+            (now,),
+        )
+        return int(cursor.rowcount or 0)
+
+
+def delete_all_patients(allow_stale_running: bool = False) -> int:
+    """Delete all training patients, versions, runs, and intake sessions in FK-safe order."""
+    initialize_database()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not allow_stale_running:
+            active_row = db.execute(
+                "SELECT COUNT(*) AS cnt FROM simulation_runs WHERE status IN ('running', 'queued')"
+            ).fetchone()
+            if active_row and int(active_row["cnt"]) > 0:
+                raise RuntimeError("Stop the active MDT run before deleting all cases.")
+        count_row = db.execute("SELECT COUNT(*) AS cnt FROM synthetic_patients").fetchone()
+        deleted_count = int(count_row["cnt"]) if count_row else 0
+        existing_tables = {
+            row["name"]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if "intake_events" in existing_tables:
+            db.execute("DELETE FROM intake_events")
+        if "intake_sessions" in existing_tables:
+            db.execute("DELETE FROM intake_sessions")
+        db.execute("DELETE FROM simulation_runs")
+        if "patient_case_versions" in existing_tables:
+            db.execute("DELETE FROM patient_case_versions")
+        if "patient_registry_numbers" in existing_tables:
+            db.execute("DELETE FROM patient_registry_numbers")
+        db.execute("DELETE FROM synthetic_patients")
+        return deleted_count
+
+
 def require_intake_backed_case_version(patient_id: str, case_version_id: str) -> dict[str, Any]:
     """Require a hash-verified accepted intake as the source of every saved-case R1 run."""
     version = get_patient_case_version(patient_id, case_version_id)

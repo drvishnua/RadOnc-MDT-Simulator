@@ -207,7 +207,7 @@ def _verified_events(db: sqlite3.Connection, session_id: str) -> list[dict[str, 
     return events
 
 
-def get_intake_session(session_id: str) -> dict[str, Any]:
+def get_intake_session(session_id: str, *, use_llm_questions: bool = False) -> dict[str, Any]:
     with _connect() as db:
         session = db.execute(
             "SELECT * FROM intake_sessions WHERE session_id = ?", (session_id,)
@@ -221,12 +221,28 @@ def get_intake_session(session_id: str) -> dict[str, Any]:
         if _digest(session["current_case_json"]) != session["current_case_sha256"]:
             raise ValueError("Current intake case snapshot hash verification failed.")
         declined = json.loads(session["declined_domains_json"])
-        screening = screen_case_intake(case, declined_domains=declined)
+        answered_question_keys = {
+            str(ev["payload"]["question_key"])
+            for ev in events
+            if isinstance(ev.get("payload"), dict) and ev["payload"].get("question_key")
+        }
+        screening = screen_case_intake(
+            case,
+            declined_domains=declined,
+            use_llm_questions=use_llm_questions,
+            answered_question_keys=answered_question_keys,
+        )
+        from app.services.intake.clinical_parser import parse_clinical_intake_text
+
+        parsed_summary = parse_clinical_intake_text(case.case_summary or "", use_llm=False)
+        extracted_patient_name = (parsed_summary.get("extracted_fields") or {}).get("patient_name")
         return {
             "session_id": session_id,
             "state": session["state"],
             "registry_version": session["registry_version"],
             "case": case.model_dump(exclude_none=True),
+            "extracted_patient_name": extracted_patient_name,
+            "answered_question_keys": sorted(answered_question_keys),
             "case_snapshot_sha256": session["current_case_sha256"],
             "declined_domains": declined,
             "screening": screening,
@@ -243,6 +259,7 @@ def get_intake_session(session_id: str) -> dict[str, Any]:
 def record_intake_event(
     session_id: str, *, event_type: str, field_id: str | None = None,
     value: Any = None, domain: str | None = None, source_text: str | None = None,
+    question_key: str | None = None, return_session: bool = True,
 ) -> dict[str, Any]:
     if event_type not in {"ANSWER", "CORRECTION", "DECLINE_DOMAIN", "QUESTION_ASKED"}:
         raise ValueError("Unsupported intake event type.")
@@ -280,6 +297,8 @@ def record_intake_event(
                 "prior_case_snapshot_sha256": before_sha,
                 "new_case_snapshot_sha256": case_sha,
             })
+            if question_key:
+                payload["question_key"] = question_key
         elif event_type == "DECLINE_DOMAIN":
             if not isinstance(domain, str) or not domain.strip():
                 raise ValueError("A screening domain is required.")
@@ -289,6 +308,8 @@ def record_intake_event(
                 raise ValueError("Unknown intake screening domain.")
             declined.add(domain)
             payload["domain"] = domain
+            if question_key:
+                payload["question_key"] = question_key
         else:
             if not isinstance(domain, str) or not domain.strip():
                 raise ValueError("A screening domain is required.")
@@ -300,6 +321,17 @@ def record_intake_event(
                 (item["question"] for item in screening["questions"] if item["domain"] == domain),
                 None,
             )
+            if question is None and domain not in declined:
+                dom_state = next(
+                    (d for d in screening.get("domains") or [] if d.get("domain") == domain and d.get("status") == "NEEDS_REVIEW"),
+                    None,
+                )
+                if dom_state is not None:
+                    from app.services.intake_screening import _SCREENING_DOMAINS
+                    question = next(
+                        (s["question"] for s in _SCREENING_DOMAINS if s["domain"] == domain),
+                        None,
+                    )
             if question is None:
                 raise ValueError("This domain has no outstanding question or has been declined.")
             prior_questions = db.execute(
@@ -321,6 +353,8 @@ def record_intake_event(
             WHERE session_id = ?""",
             (case_json, case_sha, declined_json, _now(), session_id),
         )
+    if not return_session:
+        return {"session_id": session_id, "event": event}
     return get_intake_session(session_id)
 
 
@@ -340,7 +374,9 @@ def accept_intake_with_gaps(session_id: str, *, confirmed: bool) -> dict[str, An
         case_sha = str(session["current_case_sha256"])
         declined = json.loads(session["declined_domains_json"])
         case = SyntheticCase.model_validate(json.loads(case_json))
-        screening = screen_case_intake(case, declined_domains=declined)
+        screening = screen_case_intake(
+            case, declined_domains=declined, use_llm_questions=False
+        )
         _append_event(
             db, session_id=session_id, event_type="ACCEPTED_WITH_GAPS",
             payload={
@@ -444,3 +480,112 @@ def promote_accepted_intake_to_patient(
             (patient_id, case_version_id, now, session_id),
         )
     return run_store.get_patient(patient_id)
+
+
+def sync_intake_session_form(session_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+    """Merge live Page 2 form updates into an active intake session via hash-chained events."""
+    from app.services.staging.clinical_normalizer import normalize_tnm_component
+
+    alias_map = {
+        "t_stage": "clinical_t_stage",
+        "n_stage": "clinical_n_stage",
+        "m_stage": "clinical_m_stage",
+        "comorbidities": "relevant_comorbidities",
+        "staging_imaging": "imaging_summary",
+        "personal_history": "social_context",
+    }
+    list_fields = {
+        "relevant_comorbidities",
+        "prior_treatment",
+        "patient_goals",
+        "social_context",
+        "relevant_investigations",
+        "current_medications",
+        "known_allergies",
+    }
+    tnm_fields = {
+        "clinical_t_stage": "T",
+        "clinical_n_stage": "N",
+        "clinical_m_stage": "M",
+    }
+    field_domain_map = {
+        "age_years": "patient_and_disease",
+        "sex_at_birth": "patient_and_disease",
+        "primary_site": "patient_and_disease",
+        "histology": "patient_and_disease",
+        "performance_status": "performance_and_function",
+        "performance_status_scale": "performance_and_function",
+        "social_context": "performance_and_function",
+        "relevant_comorbidities": "comorbidity_and_medications",
+        "current_medications": "comorbidity_and_medications",
+        "known_allergies": "comorbidity_and_medications",
+        "prior_treatment": "treatment_history",
+        "patient_goals": "patient_preferences",
+        "patient_willingness": "treatment_willingness",
+        "clinical_t_stage": "staging_and_investigations",
+        "clinical_n_stage": "staging_and_investigations",
+        "clinical_m_stage": "staging_and_investigations",
+        "stage_group": "staging_and_investigations",
+        "imaging_summary": "staging_and_investigations",
+        "pathology_summary": "staging_and_investigations",
+        "relevant_investigations": "staging_and_investigations",
+    }
+
+    session = get_intake_session(session_id)
+    current_case = session.get("case") or {}
+    applied_fields: list[str] = []
+
+    raw_updates = updates.get("case") if isinstance(updates.get("case"), dict) else updates
+    for raw_k, raw_v in (raw_updates or {}).items():
+        field_id = alias_map.get(str(raw_k), str(raw_k))
+        if field_id not in CLINICAL_FIELD_REGISTRY or raw_v is None:
+            continue
+        if field_id in list_fields:
+            if isinstance(raw_v, str):
+                val: Any = [s.strip() for s in raw_v.replace("\n", ",").split(",") if s.strip()]
+            elif isinstance(raw_v, list):
+                val = [str(x).strip() for x in raw_v if str(x or "").strip()]
+            else:
+                continue
+            if not val:
+                continue
+        elif field_id in tnm_fields:
+            val = normalize_tnm_component(str(raw_v), tnm_fields[field_id])
+            if not val:
+                continue
+        elif field_id == "age_years":
+            try:
+                val = int(raw_v)
+            except (TypeError, ValueError):
+                continue
+        else:
+            val = str(raw_v).strip()
+            if not val:
+                continue
+
+        existing = current_case.get(field_id)
+        if existing == val:
+            continue
+        ev_type = "CORRECTION" if (existing not in (None, "") and existing != []) else "ANSWER"
+        record_intake_event(
+            session_id,
+            event_type=ev_type,
+            field_id=field_id,
+            value=val,
+            domain=field_domain_map.get(field_id, "patient_and_disease"),
+            source_text="form_sync",
+            return_session=False,
+        )
+        current_case[field_id] = val
+        applied_fields.append(field_id)
+
+    session = get_intake_session(session_id)
+
+    screening = session.get("screening") or {}
+    return {
+        "session": session,
+        "applied_fields": applied_fields,
+        "next_question": screening.get("next_question"),
+        "intake_readiness_score": screening.get("intake_readiness_score"),
+    }
+

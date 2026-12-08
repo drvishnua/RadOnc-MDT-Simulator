@@ -62,6 +62,7 @@ def _match_staging_catalogue_rules(
     t_tok: str,
     n_tok: str,
     m_tok: str,
+    site_key: str = "",
 ) -> tuple[list[str], list[str]]:
     """Select exact AJCC/UICC/FIGO reference IDs and rules applied from staging_anatomy_catalogue."""
     entries = load_staging_catalogue()
@@ -75,30 +76,33 @@ def _match_staging_catalogue_rules(
         for rule in (gen.get("key_innovations") or [])[:2]:
             rules.append(str(rule))
 
-    site = (case.primary_site or "").lower()
     sys_lower = applicable_system.lower()
+    site_lower = (case.primary_site or "").lower()
     site_id = None
-    if "cervix" in site or "figo" in sys_lower:
-        site_id = "FIGO-2023-ENDOMETRIUM" if "endometri" in site else "FIGO-2018-AJCC-CERVIX"
-    elif "hpv/p16-positive" in sys_lower:
-        site_id = "AJCC-8TH-HPV-OROPHARYNX"
-    elif any(k in site for k in ["oropharynx", "tonsil", "hypopharynx"]):
-        site_id = "AJCC-8TH-NONHPV-OROPHARYNX"
-    elif "nasopharynx" in site:
-        site_id = "AJCC-8TH-NASOPHARYNX"
-    elif "larynx" in site or "glott" in site:
-        site_id = "AJCC-8TH-LARYNX"
-    elif any(k in site for k in ["oral", "tongue", "buccal"]):
-        site_id = "AJCC-8TH-ORAL-CAVITY"
-    elif any(k in site for k in ["lung", "nsclc", "sclc"]):
+    if site_key == "endometrium":
+        site_id = "FIGO-2023-ENDOMETRIUM"
+    elif site_key == "cervix":
+        site_id = "FIGO-2018-AJCC-CERVIX"
+    elif site_key == "head_and_neck":
+        if "hpv" in sys_lower or "p16+" in sys_lower:
+            site_id = "AJCC-8TH-HPV-OROPHARYNX"
+        elif "nasopharynx" in sys_lower or "nasopharynx" in site_lower:
+            site_id = "AJCC-8TH-NASOPHARYNX"
+        elif "larynx" in site_lower or "glott" in site_lower:
+            site_id = "AJCC-8TH-LARYNX"
+        elif "oropharynx" in site_lower or "tonsil" in site_lower or "base of tongue" in site_lower or "hypopharynx" in site_lower:
+            site_id = "AJCC-8TH-NONHPV-OROPHARYNX"
+        else:
+            site_id = "AJCC-8TH-ORAL-CAVITY"
+    elif site_key in ("lung_nsclc", "lung_sclc"):
         site_id = "AJCC-8TH-9TH-NSCLC"
-    elif "breast" in site:
+    elif site_key == "breast":
         site_id = "AJCC-8TH-BREAST"
-    elif "prostate" in site:
+    elif site_key == "prostate":
         site_id = "AJCC-8TH-PROSTATE"
-    elif any(k in site for k in ["rectum", "rectal", "colon", "colorectal"]):
+    elif site_key == "colorectal":
         site_id = "AJCC-8TH-COLORECTAL"
-    elif "esophag" in site:
+    elif site_key == "esophagus":
         site_id = "AJCC-8TH-ESOPHAGUS"
 
     site_entry = by_id.get(site_id) if site_id else None
@@ -236,7 +240,7 @@ def run_pre_mdt_staging_agent(case: SyntheticCase) -> PreMDTStagingAssessment:
 
     applicable_system = str(raw.get("applicable_system") or "AJCC 8th Edition")
     ref_ids, rules_applied = _match_staging_catalogue_rules(
-        case, applicable_system, t_tok, n_tok, m_tok
+        case, applicable_system, t_tok, n_tok, m_tok, site_key=str(raw.get("site_key") or "")
     )
 
     res_obj = getattr(case, "staging_resolution", None)

@@ -1,13 +1,14 @@
 """Gold-Standard Pre-MDT Intake Engine (INT-00) orchestrating screening, PHI guard, safety flags, and priority questions."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.schemas import SyntheticCase
 from app.services.intake.phi_guard import detect_phi
 from app.services.intake.question_engine import generate_prioritized_questions
 from app.services.intake.safety_flags import detect_safety_flags
-from app.services.staging.clinical_normalizer import normalize_clinical_text
+from app.services.staging.clinical_normalizer import is_explicitly_answered_none, normalize_clinical_text
 
 
 def screen_case_intake_v3(
@@ -15,6 +16,8 @@ def screen_case_intake_v3(
     *,
     declined_domains: list[str] | None = None,
     screening_domains_spec: tuple[dict[str, Any], ...],
+    use_llm_questions: bool = True,
+    answered_question_keys: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run deterministic completeness screening + PHI guard + safety flags + prioritized questions."""
     declined = set(declined_domains or [])
@@ -48,11 +51,28 @@ def screen_case_intake_v3(
     gaps: list[dict[str, str]] = []
     domain_results: list[dict[str, Any]] = []
     domain_questions: dict[str, str] = {}
+    perf_val = str(getattr(case, "performance_status", None) or "").strip()
+    has_named_perf_scale = bool(re.match(r"^(?:ecog|kps|karnofsky)\b", perf_val, re.IGNORECASE))
+    comorb_list = getattr(case, "relevant_comorbidities", None) or []
+    has_comorb_documented = bool([x for x in comorb_list if str(x or "").strip()])
+    has_goals_or_willingness = bool(
+        [x for x in (getattr(case, "patient_goals", None) or []) if str(x or "").strip()]
+        or str(getattr(case, "patient_willingness", None) or "").strip()
+    )
+
     for item in screening_domains_spec:
         domain_questions[item["domain"]] = item["question"]
         missing = []
         for field in item["fields"]:
+            if field == "performance_status_scale" and has_named_perf_scale:
+                continue
+            if item["domain"] == "comorbidity_and_medications" and has_comorb_documented and field in ("current_medications", "known_allergies"):
+                continue
+            if item["domain"] in ("patient_preferences", "treatment_willingness") and has_goals_or_willingness:
+                continue
             val = getattr(case, field, None)
+            if is_explicitly_answered_none(val):
+                continue
             if val is None or val == "" or (isinstance(val, list) and not val):
                 missing.append(field)
         status = "DECLINED" if item["domain"] in declined else ("NEEDS_REVIEW" if missing else "DOCUMENTED")
@@ -85,6 +105,8 @@ def screen_case_intake_v3(
         declined_domains=declined,
         staging_audit=staging_audit_payload,
         domain_questions=domain_questions,
+        use_llm_questions=use_llm_questions,
+        answered_question_keys=answered_question_keys,
     )
 
     documented_count = sum(1 for d in domain_results if d["status"] == "DOCUMENTED")

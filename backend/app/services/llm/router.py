@@ -199,8 +199,11 @@ async def _dispatch_async(
         num_predict=num_predict,
         num_ctx=num_ctx,
     )
+    from app.services.ollama import is_local_ollama_url
+
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_s, connect=5.0),
+        trust_env=not (provider == "ollama" and is_local_ollama_url(base_url)),
     ) as client:
         response = await client.post(url, headers=headers, json=body)
         response.raise_for_status()
@@ -234,8 +237,11 @@ def _dispatch_sync(
         num_predict=num_predict,
         num_ctx=num_ctx,
     )
+    from app.services.ollama import is_local_ollama_url
+
     with httpx.Client(
         timeout=httpx.Timeout(timeout_s, connect=5.0),
+        trust_env=not (provider == "ollama" and is_local_ollama_url(base_url)),
     ) as client:
         response = client.post(url, headers=headers, json=body)
         response.raise_for_status()

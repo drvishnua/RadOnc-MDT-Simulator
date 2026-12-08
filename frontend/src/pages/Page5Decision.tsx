@@ -578,6 +578,8 @@ export const Page5Decision: React.FC<Page5DecisionProps> = ({ onExportCompletePd
           onSelectTrial={setInspectingTrial}
           onClose={() => setEvidenceDrawerOpen(false)}
           precomputedGate={precomputedGate}
+          primarySite={caseRecord.primarySite}
+          verifiedIds={caseRecord.citationAuditScorecard?.verified_ids ?? []}
           reportText={[
             caseRecord.primaryRecommendation,
             caseRecord.clinicalRationale,

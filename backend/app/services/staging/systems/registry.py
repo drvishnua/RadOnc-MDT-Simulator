@@ -29,7 +29,35 @@ def detect_staging_site(site: str, histology: str, combined: str) -> str:
         return "lung_sclc"
     if re.search(r"\b(?:lung|nsclc|bronchogenic|pulmonary\s+adenocarcinoma|pulmonary\s+squamous)\b", s):
         return "lung_nsclc"
-    if any(k in s for k in ("oropharynx", "tonsil", "base of tongue", "hypopharynx", "nasopharynx", "larynx", "glott", "oral cavity", "oral tongue", "buccal", "salivary", "parotid", "head and neck", "head & neck")):
+    if any(
+        k in s
+        for k in (
+            "oropharynx",
+            "tonsil",
+            "base of tongue",
+            "hypopharynx",
+            "nasopharynx",
+            "larynx",
+            "glott",
+            "oral cavity",
+            "oral tongue",
+            "ca tongue",
+            "anterior tongue",
+            "tip of tongue",
+            "lateral tongue",
+            "tongue",
+            "floor of mouth",
+            "buccal",
+            "gingiva",
+            "alveolus",
+            "retromolar trigone",
+            "hard palate",
+            "salivary",
+            "parotid",
+            "head and neck",
+            "head & neck",
+        )
+    ) or re.search(r"\b(?:rmt|bot)\b", s):
         return "head_and_neck"
     if any(k in s for k in ("hepatocellular", "hcc", "cholangiocarcinoma", "liver")):
         return "hcc"

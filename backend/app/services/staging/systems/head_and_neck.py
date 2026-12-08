@@ -1,7 +1,10 @@
 """Head & Neck Deterministic Staging (AJCC 8th/9th: HPV+/HPV- Oropharynx, Oral Cavity DOI, Larynx, Hypopharynx, Nasopharynx, Salivary, CUP)."""
 from __future__ import annotations
 
+import re
+
 from app.schemas import SyntheticCase
+from app.services.staging.clinical_normalizer import normalize_tnm_component
 from app.services.staging.feature_extractor import StagingFeaturePayload, collect_case_text
 from app.services.staging.systems.base import SiteStagingResult
 
@@ -13,10 +16,31 @@ def stage_head_and_neck(case: SyntheticCase, features: StagingFeaturePayload) ->
     findings: list[str] = []
 
     is_nasopharynx = "nasopharynx" in sub_blob or ("unknown primary" in sub_blob and b.ebv == "positive")
-    is_oropharynx = any(k in sub_blob for k in ("oropharynx", "tonsil", "base of tongue", "soft palate"))
+    is_oropharynx = any(k in sub_blob for k in ("oropharynx", "tonsil", "base of tongue", "soft palate")) or bool(
+        re.search(r"\bbot\b", sub_blob)
+    )
     is_cup = "unknown primary" in sub_blob or "cup" in sub_blob
     is_hpv_pos = (is_oropharynx or is_cup) and b.p16_hpv == "positive"
-    is_oral_cavity = any(k in sub_blob for k in ("oral", "tongue", "buccal", "floor of mouth", "gingiva", "hard palate"))
+    is_oral_cavity = (not is_oropharynx) and (
+        any(
+            k in sub_blob
+            for k in (
+                "oral",
+                "tongue",
+                "ca tongue",
+                "anterior tongue",
+                "tip of tongue",
+                "lateral tongue",
+                "buccal",
+                "floor of mouth",
+                "gingiva",
+                "alveolus",
+                "retromolar trigone",
+                "hard palate",
+            )
+        )
+        or bool(re.search(r"\brmt\b", sub_blob))
+    )
     is_larynx = any(k in sub_blob for k in ("larynx", "glott", "supraglott", "subglott", "vocal cord"))
 
     # T category
@@ -40,11 +64,16 @@ def stage_head_and_neck(case: SyntheticCase, features: StagingFeaturePayload) ->
             t = "T4a"
         elif "vocal cord fixation" in combined or "fixed vocal cord" in combined or "paraglottic" in combined:
             t = "T3"
-        elif "impaired vocal cord" in combined or "supraglott" in combined and "extension" in combined:
+        elif (
+            "impaired vocal cord" in combined
+            or ("glott" in sub_blob and ("supraglott" in combined or "subglott" in combined))
+            or ("supraglott" in combined and "extension" in combined)
+        ):
             t = "T2"
         else:
-            t = "T1"
-        findings.append(f"Laryngeal T-category ({t})")
+            t = "TX"
+        if t != "TX":
+            findings.append(f"Laryngeal T-category ({t})")
     elif any(k in combined for k in ("carotid", "prevertebral", "mediastin")):
         t = "T4b"
     elif any(k in combined for k in ("mandible", "pterygoid", "hard palate", "extrinsic tongue")):
@@ -98,6 +127,28 @@ def stage_head_and_neck(case: SyntheticCase, features: StagingFeaturePayload) ->
 
     m = "M1" if features.distant_metastasis is True else ("M0" if features.distant_metastasis is False else "MX")
 
+    if t == "TX":
+        raw_t = getattr(case, "clinical_t_stage", None) or getattr(case, "pathological_t_stage", None)
+        norm_t = normalize_tnm_component(raw_t, "T")
+        stripped_t = re.sub(r"^(?:yc|yp|c|p|r|a)", "", norm_t, flags=re.IGNORECASE)
+        if stripped_t and stripped_t.upper() != "TX":
+            t = stripped_t
+            findings.append(f"Using entered T-category ({t})")
+    if n == "NX":
+        raw_n = getattr(case, "clinical_n_stage", None) or getattr(case, "pathological_n_stage", None)
+        norm_n = normalize_tnm_component(raw_n, "N")
+        stripped_n = re.sub(r"^(?:yc|yp|c|p|r|a)", "", norm_n, flags=re.IGNORECASE)
+        if stripped_n and stripped_n.upper() != "NX":
+            n = stripped_n
+            findings.append(f"Using entered N-category ({n})")
+    if m == "MX":
+        raw_m = getattr(case, "clinical_m_stage", None) or getattr(case, "pathological_m_stage", None)
+        norm_m = normalize_tnm_component(raw_m, "M")
+        stripped_m = re.sub(r"^(?:yc|yp|c|p|r|a)", "", norm_m, flags=re.IGNORECASE)
+        if stripped_m and stripped_m.upper() != "MX":
+            m = stripped_m
+            findings.append(f"Using entered M-category ({m})")
+
     if m == "M1":
         sg = "Stage IVB" if is_nasopharynx else ("Stage IV" if is_hpv_pos else "Stage IVC")
     elif t == "TX" or n == "NX" or m == "MX":
@@ -133,7 +184,15 @@ def stage_head_and_neck(case: SyntheticCase, features: StagingFeaturePayload) ->
     system_name = (
         "AJCC 8th Edition HPV-Positive (p16+) Oropharynx"
         if is_hpv_pos
-        else ("AJCC 8th/9th Edition Nasopharynx" if is_nasopharynx else "AJCC 8th Edition Head & Neck")
+        else (
+            "AJCC 8th/9th Edition Nasopharynx"
+            if is_nasopharynx
+            else (
+                "AJCC 8th Edition Oral Cavity"
+                if is_oral_cavity and not is_larynx
+                else "AJCC 8th Edition Head & Neck"
+            )
+        )
     )
     prefix = "p" if features.prior_treatment_context == "post_surgery" else "c"
     return SiteStagingResult(
