@@ -729,3 +729,44 @@ export interface LlmProviderTestResponse {
   latency_ms: number;
   error?: string | null;
 }
+
+export type EvidenceApiAdapterType =
+  | "pubmed"
+  | "clinicaltrials"
+  | "europepmc"
+  | "crossref"
+  | "openalex"
+  | "semantic_scholar"
+  | "openfda"
+  | "dailymed"
+  | "civic"
+  | "custom_json";
+
+export interface EvidenceApiProviderConfig {
+  provider_id: string;
+  display_name: string;
+  adapter_type: EvidenceApiAdapterType;
+  base_url: string;
+  default_base_url: string;
+  enabled: boolean;
+  has_api_key: boolean;
+  api_key_masked: string;
+  using_env_key: boolean;
+  contact_email: string;
+  supports_api_key: boolean;
+  supports_contact_email: boolean;
+  is_builtin: boolean;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface EvidenceApiTestResult {
+  provider_id: string;
+  display_name: string;
+  adapter_type: EvidenceApiAdapterType | string;
+  ok: boolean;
+  status_code?: number | null;
+  latency_ms: number;
+  message: string;
+  sample_count: number;
+}

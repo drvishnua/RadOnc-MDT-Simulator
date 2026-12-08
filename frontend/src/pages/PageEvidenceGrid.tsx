@@ -12,12 +12,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  fetchEvidenceApis,
   fetchEvidenceDetail,
   fetchEvidenceGrid,
   fetchEvidenceStats,
   syncEvidenceGrid,
 } from "../services/evidenceApi.js";
 import type {
+  EvidenceApiProviderConfig,
   EvidenceItemOut,
   EvidenceStatsResponse,
   EvidenceSyncResponse,
@@ -48,6 +50,9 @@ const SOURCE_TYPES: Array<{ id: string; label: string }> = [
   { id: "clinical_trial", label: "ClinicalTrials.gov" },
   { id: "europe_pmc", label: "Europe PMC" },
   { id: "crossref", label: "Crossref" },
+  { id: "openfda", label: "openFDA" },
+  { id: "dailymed", label: "DailyMed" },
+  { id: "civic", label: "CIViC" },
 ];
 
 function formatSiteLabel(site: string): string {
@@ -62,7 +67,13 @@ function formatSourceLabel(src: string): string {
 
 const PAGE_SIZE = 60;
 
-export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }) {
+export function PageEvidenceGrid({
+  onBackToHall,
+  onConfigureApis,
+}: {
+  onBackToHall?: () => void;
+  onConfigureApis?: () => void;
+}) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [stats, setStats] = useState<EvidenceStatsResponse | null>(null);
   const [items, setItems] = useState<EvidenceItemOut[]>([]);
@@ -82,6 +93,7 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncBanner, setSyncBanner] = useState<EvidenceSyncResponse | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [enabledApis, setEnabledApis] = useState<EvidenceApiProviderConfig[] | null>(null);
 
   const [selectedItem, setSelectedItem] = useState<EvidenceItemOut | null>(null);
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
@@ -132,6 +144,14 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
 
   useEffect(() => {
     void loadStats();
+    void (async () => {
+      try {
+        const res = await fetchEvidenceApis();
+        setEnabledApis((res.providers || []).filter((p) => p.enabled));
+      } catch {
+        // Non-fatal API config fetch error
+      }
+    })();
   }, [loadStats]);
 
   useEffect(() => {
@@ -193,11 +213,19 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
               Clinical Evidence Grid
             </h1>
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              Verified Registry + 4-API Live Sync
+              {enabledApis === null
+                ? "Verified Registry + Live Sync"
+                : enabledApis.length === 0
+                  ? "Offline Curated Registry"
+                  : `Verified Registry + ${enabledApis.length}-API Live Sync`}
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Curated landmark trials, ASTRO/ESTRO/NCCN/QUANTEC/HyTEC/PENTEC guidelines, and live PubMed, ClinicalTrials.gov, Europe PMC &amp; Crossref indexing.
+            {enabledApis === null
+              ? "Curated landmark trials, ASTRO/ESTRO/NCCN/QUANTEC/HyTEC/PENTEC guidelines, and live biomedical API indexing."
+              : enabledApis.length === 0
+                ? "Curated landmark trials and ASTRO/ESTRO/NCCN/QUANTEC/HyTEC/PENTEC guidelines (no live external APIs enabled)."
+                : `Curated landmark trials, ASTRO/ESTRO/NCCN/QUANTEC/HyTEC/PENTEC guidelines, and live ${enabledApis.map((p) => p.display_name).join(", ")} indexing.`}
           </p>
         </div>
 
@@ -211,6 +239,15 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
               Back to Hall
             </button>
           )}
+          {onConfigureApis && (
+            <button
+              type="button"
+              onClick={onConfigureApis}
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Configure APIs
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSync}
@@ -222,7 +259,11 @@ export function PageEvidenceGrid({ onBackToHall }: { onBackToHall?: () => void }
             ) : (
               <RefreshCw className="h-4 w-4" />
             )}
-            {syncing ? "Syncing 4 APIs..." : "Sync Latest Trials"}
+            {syncing
+              ? enabledApis && enabledApis.length > 0
+                ? `Syncing ${enabledApis.length} API${enabledApis.length === 1 ? "" : "s"}...`
+                : "Syncing APIs..."
+              : "Sync Latest Trials"}
           </button>
         </div>
       </div>

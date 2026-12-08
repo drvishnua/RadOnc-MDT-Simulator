@@ -113,12 +113,15 @@ def get_vram_stats(ttl_seconds: float = 2.0) -> dict[str, Any] | None:
 
     result: dict[str, Any] | None = None
     try:
+        from app.services.ollama import _no_window_subprocess_kwargs
+
         proc = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=2.0,
             check=False,
+            **_no_window_subprocess_kwargs(),
         )
         if proc.returncode == 0 and proc.stdout.strip():
             first = proc.stdout.strip().splitlines()[0]

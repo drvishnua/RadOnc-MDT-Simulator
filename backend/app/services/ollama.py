@@ -104,6 +104,25 @@ def _probe_ollama_tags_sync(base_url: str) -> bool:
         return False
 
 
+def _no_window_subprocess_kwargs(*, detached: bool = False) -> dict[str, Any]:
+    """Return Windows-safe subprocess kwargs that suppress flashing console windows."""
+    if sys.platform != "win32":
+        return {"start_new_session": True} if detached else {}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    if detached:
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    startupinfo = None
+    startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+    if startupinfo_cls is not None:
+        startupinfo = startupinfo_cls()
+        startupinfo.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+        startupinfo.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+    kwargs: dict[str, Any] = {"creationflags": flags}
+    if startupinfo is not None:
+        kwargs["startupinfo"] = startupinfo
+    return kwargs
+
+
 def ensure_ollama_running(
     timeout_s: float = 10.0,
     *,
@@ -140,14 +159,8 @@ def ensure_ollama_running(
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
             "shell": False,
+            **_no_window_subprocess_kwargs(detached=True),
         }
-        if sys.platform == "win32":
-            popen_kwargs["creationflags"] = (
-                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-                | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-            )
-        else:
-            popen_kwargs["start_new_session"] = True
 
         try:
             subprocess.Popen([ollama_bin, "serve"], **popen_kwargs)

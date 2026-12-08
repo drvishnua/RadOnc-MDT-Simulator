@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 from fastapi import BackgroundTasks, Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -1005,6 +1006,47 @@ async def list_evidence(
         seed_curated_landmark_trials()
         res = search_evidence(limit=max(1, min(200, limit)), offset=max(0, offset))
     return EvidenceSearchResponse(**res)
+
+
+class _EvidenceApiUpdateRequest(BaseModel):
+    providers: list[dict[str, Any]] = []
+    delete_ids: list[str] = []
+
+
+class _EvidenceApiTestRequest(BaseModel):
+    provider_id: str | None = None
+
+
+@app.get("/api/evidence/apis")
+async def get_evidence_apis() -> dict[str, object]:
+    """Return configured Evidence Grid API providers with masked secrets."""
+    from app.services.evidence.api_settings_store import list_evidence_api_settings
+
+    return {"providers": list_evidence_api_settings(include_secrets=False)}
+
+
+@app.put("/api/evidence/apis")
+async def save_evidence_apis(request: _EvidenceApiUpdateRequest) -> dict[str, object]:
+    """Save Evidence API toggles, base URLs, masked keys, emails, and custom providers."""
+    from app.services.evidence.api_settings_store import upsert_evidence_api_settings
+
+    try:
+        updated = upsert_evidence_api_settings(request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"providers": updated}
+
+
+@app.post("/api/evidence/apis/test")
+async def test_evidence_apis(request: _EvidenceApiTestRequest) -> dict[str, object]:
+    """Test live connectivity for one saved Evidence API provider or all enabled providers."""
+    from app.services.evidence.providers import test_evidence_api_connections
+
+    try:
+        results = test_evidence_api_connections(provider_id=request.provider_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"results": results}
 
 
 @app.get("/api/evidence/{evidence_id}", response_model=EvidenceItemOut)
