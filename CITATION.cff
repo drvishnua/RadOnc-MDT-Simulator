@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software in research or education, please cite it as below."
+type: software
+title: "RadOnc MDT Simulator"
+abstract: "A local-first, AI-assisted educational simulator for multidisciplinary Radiation Oncology tumor board (MDT) discussions featuring a four-round structured workflow (independent assessment, debate, adversarial review, and chair synthesis), case-integrity safeguards, and configurable biomedical evidence indexing. For educational simulation only; not a medical device or clinical decision-support system."
+authors:
+  - family-names: "Alagarsamy"
+    given-names: "Vishnu"
+    orcid: "https://orcid.org/0009-0006-1420-9042"
+    affiliation: "Madras Medical College"
+version: "0.1.0"
+date-released: "2027-01-01"
+license: "Apache-2.0"
+repository-code: "https://github.com/drvishnua/RadOnc-MDT-Simulator"
+url: "https://github.com/drvishnua/RadOnc-MDT-Simulator"
+keywords:
+  - "radiation oncology"
+  - "multidisciplinary team"
+  - "tumor board"
+  - "medical education"
+  - "multi-agent simulation"
+  - "local LLM"
+  - "oncology"

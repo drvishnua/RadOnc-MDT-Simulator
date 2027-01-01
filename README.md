@@ -155,7 +155,7 @@ For source-tree development only, from the Windows Source folder, double-click S
 
 ## Repository hygiene and license
 
-Model weights, runner credentials, local database files, logs, build output, and secrets must remain outside Git. No license is currently specified; do not assume redistribution, modification, or commercial-use permission.
+Model weights, runner credentials, local database files, logs, build output, and secrets must remain outside Git. This software is licensed under the [Apache License 2.0](./LICENSE).
 
 
 ## Project operating instructions
